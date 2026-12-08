@@ -11,6 +11,7 @@ from pathlib import Path
 from audio_analysis import (
     _autocorr_scores, _fold_groove, _multi_period_evidence, _prefer_onset_beat,
     _prefer_supported_octave,
+    _is_slower_octave,
     _refine_groove_detail, _refine_groove_period, _reject_flat_shoulder,
     _reject_unprominent_period,
     _score_supported_grooves, _select_groove_peak, detect_groove,
@@ -139,6 +140,33 @@ class GrooveTest(unittest.TestCase):
         chosen = _score_supported_grooves(
             [(24.7, 0.440, 0.099), (49.5, 0.456, 0.143)], self.settings)
         self.assertAlmostEqual(6000 / chosen, 121.21, delta=0.1)
+
+    def test_legato_vocal_ladder_keeps_the_sustained_fast_pulse(self):
+        # Voz separada real (2026-12-08, «Chasis - Psykotik - Wicked»): una
+        # envolvente legato da cuatro octavas casi empatadas y el plegado es
+        # más nítido en la lenta por construcción (menos ataques por ciclo).
+        # Ese sesgo no puede deshacer la octava rápida sustentada.
+        def period(bpm):
+            return 6000.0 / bpm
+
+        supported = [
+            (period(211.83), 1.4087, 0.188),
+            (period(158.94), 1.5428, 0.209),
+            (period(105.96), 1.4281, 0.156),
+            (period(79.47), 1.5822, 0.360),
+            (period(63.54), 1.2874, 0.357),
+            (period(39.74), 1.5742, 0.461),
+        ]
+        chosen = _score_supported_grooves(supported, self.settings)
+        self.assertAlmostEqual(6000.0 / chosen, 158.94, delta=0.5)
+
+    def test_a_slower_octave_never_wins_by_fold_clarity(self):
+        tolerance = self.settings.groove_octave_lag_tolerance_frames
+        self.assertTrue(_is_slower_octave(1510.0, 377.5, tolerance))
+        self.assertTrue(_is_slower_octave(755.0, 377.5, tolerance))
+        self.assertFalse(_is_slower_octave(188.8, 377.5, tolerance))
+        self.assertFalse(_is_slower_octave(513.0, 377.5, tolerance))
+        self.assertFalse(_is_slower_octave(377.5, 377.5, tolerance))
 
     def test_single_lag_evidence_matches_the_refiner(self):
         rms = [1 + math.cos(2 * math.pi * index / 60) for index in range(1200)]

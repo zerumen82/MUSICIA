@@ -200,6 +200,15 @@ ipcMain.handle('musica:exit', (event) => {
   return exitApp();
 });
 
+// Rejects sin capturar del renderer (enviados por el preload): solo se
+// registran. Recargar la ventana ante cualquier promesa rechazada escondía
+// el estado del usuario y era un evento que `webContents` nunca emitía.
+ipcMain.on('musica:ui-error', (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return;
+  console.error(`[UI:1] UNHANDLED_REJECTION ${payload?.message ?? ''}`);
+  if (payload?.stack) console.error('[UI:1] Stack:', payload.stack);
+});
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -234,22 +243,14 @@ function createWindow() {
     if (!isAppUrl(url)) event.preventDefault();
   });
 
-  // Diagnóstico: registrar errores de la página y fallos de carga en consola/log
-  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-    if (level >= 2) console.log(`[UI:${level}] ${message} (${sourceId}:${line})`);
-  });
-
-  mainWindow.webContents.on('unhandledrejection', (_e, reason) => {
-    console.error(`[UI:1] UNHANDLED_REJECTION ${(reason && reason.message) || reason}`)
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      // El fallback en sí no debe dejar la ventana blanca: solo registrar.
-      console.error('[UI:1] Stack:', reason && reason.stack)
-      // Intentar recargar la vista de forma segura si lloja un error de RAM.
-      const url = mainWindow.webContents.getURL ? mainWindow.webContents.getURL() : ''
-      if (!url.startsWith('data:text/html')) {
-        mainWindow.reload()
-      }
-    }
+  // Diagnóstico: registrar errores de la página y fallos de carga en consola/log.
+  // Electron 32+ pasa un objeto MessageDetails como segundo argumento; la firma
+  // antigua (level, message, line, sourceId) ya no se invoca.
+  mainWindow.webContents.on('console-message', (_event, details, ...rest) => {
+    const level = typeof details === 'object' ? details.level : details;
+    const message = typeof details === 'object' ? details.message : rest[0];
+    // Nivel 0..3 = verbose, info, warning, error: solo se registran los dos últimos.
+    if (Number(level) >= 2) console.log(`[UI:${level}] ${message}`);
   });
 
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
@@ -279,21 +280,6 @@ function createWindow() {
       mainWindow.show();
     }
   }, 4000);
-
-  // Segunda instancia: en vez de duplicar, restaurar y enfocar la existente
-  const gotLock = app.requestSingleInstanceLock();
-  if (!gotLock) {
-    app.quit();
-  } else {
-    app.on('second-instance', () => {
-      ensureServices(false);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
-    });
-  }
 
   if (app.isPackaged === false && fs.existsSync(DIST_INDEX) === false) {
     mainWindow.loadURL(DEV_URL);

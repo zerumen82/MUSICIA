@@ -119,8 +119,8 @@ export default function QualityWizard({ onClose, onApply }) {
         <div className="flex items-center gap-3 px-6 py-4 border-b border-[var(--line)] bg-[var(--surface-2)]">
           <Wand2 size={15} className="text-[var(--acc)]" />
           <span className="mono text-[11px] tracking-[0.14em] text-[var(--acc)]">ASISTENTE DE CALIDAD</span>
-          <span className="mono text-[9.5px] text-[var(--faint)] ml-auto">PASO {step + 1}/5 · {STEPS[step]}</span>
-          <button onClick={onClose} className="text-[var(--faint)] hover:text-red-300 ml-2"><X size={15} /></button>
+          <span className="mono text-[11px] text-[var(--faint)] ml-auto">PASO {step + 1}/5 · {STEPS[step]}</span>
+          <button onClick={onClose} aria-label="Cerrar asistente de calidad" className="text-[var(--faint)] hover:text-red-300 ml-2"><X size={15} /></button>
         </div>
 
         {/* Pasos como puntos */}
@@ -174,7 +174,7 @@ export default function QualityWizard({ onClose, onApply }) {
               <ArrowLeft size={13} /> ATRÁS
             </button>
           )}
-          <span className="mono text-[9.5px] text-[var(--faint)] ml-auto">
+          <span className="mono text-[11px] text-[var(--faint)] ml-auto">
             TODO SE PUEDE EDITAR DESPUÉS EN CREAR
           </span>
           {step < 4 ? (

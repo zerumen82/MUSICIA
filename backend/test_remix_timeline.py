@@ -96,9 +96,11 @@ class RemixTimelineTest(unittest.TestCase):
         self.assertEqual(preview["status"], "pending_generated_audio")
         measured = {"bpm_measured": 100, "bpm_confidence": 0.5}
         plan = full_variant_plan(request, 20, 20.1, self.settings, measured)
-        self.assertAlmostEqual(plan["tempo_ratio"], 1.99)
-        self.assertAlmostEqual(plan["natural_duration_seconds"], 20.1 / 1.99)
-        self.assertAlmostEqual(plan["mapped_repeat_start"], 2 * 20.1 / 20 / 1.99)
+        # 100 es la octava de 200, a 1 BPM de los 199 pedidos: no se estira x1,99.
+        self.assertEqual(plan["source_bpm_origin"], "generated_measurement_octave")
+        self.assertAlmostEqual(plan["tempo_ratio"], 199 / 200)
+        self.assertAlmostEqual(plan["natural_duration_seconds"], 20.1 / (199 / 200))
+        self.assertAlmostEqual(plan["mapped_repeat_start"], 2 * 20.1 / 20 / (199 / 200))
         other = full_variant_plan(request, 20, 19.9, self.settings,
                                   {"bpm_measured": 150, "bpm_confidence": 0.5})
         self.assertNotEqual(other["natural_duration_seconds"], plan["natural_duration_seconds"])
@@ -112,7 +114,8 @@ class RemixTimelineTest(unittest.TestCase):
             with self.subTest(measured=measured), self.assertRaisesRegex(ValueError, "BPM fiable"):
                 full_variant_plan(request, 20, 20, self.settings, measured)
         with self.assertRaisesRegex(ValueError, "no cumple"):
-            verify_requested_tempo({"bpm_measured": 100, "bpm_confidence": 0.9},
+            # 113 no es octava de 199: la corrección no convierte relaciones arbitrarias.
+            verify_requested_tempo({"bpm_measured": 113, "bpm_confidence": 0.9},
                                    199, self.settings.remix, "tras exportar")
 
     def test_full_dsp_changes_real_pulses_without_changing_carrier_pitch(self):
@@ -552,11 +555,38 @@ class RemixTimelineTest(unittest.TestCase):
         self.assertIsNone(groups_tempo_ratio(171.4, 170, config))
         self.assertAlmostEqual(groups_tempo_ratio(100, 170, config), 1.7)
         self.assertIsNone(groups_tempo_ratio(168, 170, config))
+        # La misma rejilla leída a la mitad no se estira x2.
+        self.assertIsNone(groups_tempo_ratio(85.0, 170, config))
+        self.assertIsNone(groups_tempo_ratio(339.98, 170, config))
         with self.assertRaisesRegex(ValueError, "BPM medido"):
             groups_tempo_ratio(float("nan"), 170, config)
         with self.assertRaisesRegex(ValueError, "BPM fiable"):
             require_measured_tempo({"bpm_measured": 100, "bpm_confidence": 0.01},
                                    config, "en la mezcla de grupos")
+
+    def test_groups_measurement_at_half_time_does_not_stretch_double(self):
+        plan = timeline_plan(self.request(bpm=170), 20, self.settings,
+                             {"bpm_measured": 85.0, "bpm_confidence": 0.8})
+        self.assertEqual(plan["source_bpm_origin"], "measurement_octave")
+        self.assertAlmostEqual(plan["tempo_ratio"], 1.0, places=3)
+        self.assertAlmostEqual(plan["natural_duration_seconds"], 20.0, places=2)
+
+    def test_full_plan_reads_a_half_time_measurement_at_its_octave(self):
+        request = RemixProjectRequest(source_name="source.wav", prompt="techno", bpm=170)
+        plan = full_variant_plan(request, 20, 20, self.settings,
+                                 {"bpm_measured": 85.0, "bpm_confidence": 0.8})
+        self.assertEqual(plan["source_bpm_origin"], "generated_measurement_octave")
+        self.assertAlmostEqual(plan["tempo_ratio"], 1.0, places=2)
+
+    def test_verify_accepts_a_half_time_reading_and_records_the_double_factor(self):
+        # `octave` es el factor que se aplica al medido: ×2 para 84,99 -> 169,98.
+        measured = {"bpm_measured": 84.99, "bpm_confidence": 0.8}
+        verify_requested_tempo(measured, 170, self.settings.remix, "tras DSP")
+        self.assertEqual(measured["octave"], "double")
+        self.assertEqual(measured["bpm_normalized"], 169.98)
+        with self.assertRaisesRegex(ValueError, "no cumple"):
+            verify_requested_tempo({"bpm_measured": 42.5, "bpm_confidence": 0.8},
+                                   170, self.settings.remix, "tras DSP")
 
     def test_groups_mix_tempo_keeps_the_requested_duration(self):
         """El segundo atempo modifica también el recorte, sin cambiar el objetivo."""
@@ -680,23 +710,24 @@ class UnmeasuredVariantRetryTest(unittest.TestCase):
         self.assertIsNone(replacement_request_seed(True, 2, 1, 2147483647))
         self.assertIsNone(replacement_request_seed(42, 2, 1, 43))
 
-    def test_replacement_payload_is_one_track_and_the_batch_stays_two(self):
+    def test_replacement_payload_is_one_track_and_the_remix_default_is_one(self):
         settings = AppSettings()
         request = RemixProjectRequest(source_name="source.wav", prompt="A track with gabber", bpm=199, seed=42)
         music = MusicService(settings)
+        # 2026-12-07: todo remix pide UNA copia salvo que el usuario ponga 2.
         batch = music.build_payload(project_generation(request, Path("source.wav"), None, settings))
-        self.assertEqual(batch["batch_size"], 2)
+        self.assertEqual(batch["batch_size"], 1)
         self.assertEqual(batch["seed"], 42)
         single = project_generation(request, Path("source.wav"), None, settings)
         single.batch_size = 1
-        single.seed = replacement_request_seed(42, settings.generation.batch_size, 1, settings.remix.parameters["seed"]["max"])
+        single.seed = replacement_request_seed(42, settings.generation.remix_batch_size, 1, settings.remix.parameters["seed"]["max"])
         single.use_random_seed = False
         payload = music.build_payload(single)
         self.assertEqual(payload["batch_size"], 1)
-        self.assertEqual(payload["seed"], 44)
+        self.assertEqual(payload["seed"], 43)
         self.assertFalse(payload["use_random_seed"])
         self.assertEqual(payload["bpm"], 199)
-        self.assertEqual(batch["batch_size"], 2)
+        self.assertEqual(batch["batch_size"], 1)
 
     def test_a_pulseless_draw_is_replaced_and_the_new_measurement_is_kept(self):
         calls = {"measure": 0}

@@ -55,6 +55,11 @@
     "remix_cover_strength": 0.2,
     "remix_cover_strength_no_melody": 0.1,
     "remix_cover_strength_like_original": 0.5,
+    "vocal_base_cover_strength": 0.5,
+    "vocal_base_batch_size": 1,
+    "vocal_base_mode": "prompt",
+    "vocal_base_tempo_attempts": 3,
+    "remix_batch_size": 1,
     "bpm_display_tolerance": 3,
     "max_slug_chars": 40,
     "max_name_versions": 500
@@ -137,6 +142,11 @@
       "balanced",
       "aggressive"
     ],
+    "key_analysis_seconds": 90.0,
+    "key_min_correlation": 0.45,
+    "key_min_margin": 0.08,
+    "key_min_frames": 20,
+    "vocal_transpose_max_semitones": 2,
     "cover_noise_strength": 0.0,
     "repaint_mode": "balanced",
     "repaint_strength": 0.5,

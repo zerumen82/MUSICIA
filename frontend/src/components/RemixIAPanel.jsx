@@ -65,8 +65,8 @@ export default function RemixIAPanel({ fileName, sourceKind = null, sourceDurati
     <input aria-label="Nombre del acompañamiento" value={name} disabled={generating} onChange={(event) => setName(event.target.value)} placeholder="Nombre opcional" className="px-3 py-2 bg-transparent border border-[var(--line)] text-[13px]" />
     {prepared.ready && <StyleEnglish text={prepared.effectivePrompt} />}
     {prepared.ready && <EffectivePreview request={request} loadPreview={api.generationPreview} title="ENVÍO EFECTIVO" />}
-    <button type="button" disabled={generating || !config || !prepared.ready || !prepared.effectivePrompt} onClick={() => void launch()} className="btn btn-signal h-10 px-4 self-start">{generating ? 'LANZANDO…' : 'CREAR ACOMPAÑAMIENTO'}</button>
-    {jobNote && <p role="status" className="mono text-[10px] st-ok">{jobNote}</p>}
-    {error && <p role="alert" className="mono text-[10px] st-err">{error}</p>}
+    <button type="button" disabled={generating || !config || !prepared.ready || !prepared.effectivePrompt} onClick={() => void launch()} className="btn btn-signal btn-md px-4 self-start">{generating ? 'LANZANDO…' : 'CREAR ACOMPAÑAMIENTO'}</button>
+    {jobNote && <p role="status" className="mono text-[11px] st-ok">{jobNote}</p>}
+    {error && <p role="alert" className="mono text-[11px] st-err">{error}</p>}
   </div>;
 }

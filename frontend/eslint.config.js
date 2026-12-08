@@ -9,7 +9,7 @@ export default defineConfig([
   globalIgnores(['dist']),
   {
     // Electron (CommonJS, globals de Node)
-    files: ['main.js'],
+    files: ['main.cjs', 'preload.cjs'],
     languageOptions: { globals: globals.node },
   },
   {

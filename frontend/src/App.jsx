@@ -36,6 +36,10 @@ function App() {
   const [libraryTick, setLibraryTick] = useState(0);
   const libraryVersionRef = useRef(null);
   const uploadsVersionRef = useRef(null);
+  // Último tick lanzado de cada sondeo: una respuesta lenta y vieja no puede
+  // pisar el estado que dejó una más nueva.
+  const jobsTickSeq = useRef(0);
+  const healthTickSeq = useRef(0);
 
   useEffect(() => {
     const coordinatePlayback = (event) => {
@@ -59,8 +63,9 @@ function App() {
   useEffect(() => {
     let alive = true;
     const check = async () => {
+      const seq = ++healthTickSeq.current;
       const health = await api.engineHealth();
-      if (!alive) return false;
+      if (!alive || seq !== healthTickSeq.current) return false;
       const lifecycle = health?.engine_lifecycle;
       if (lifecycle?.state === 'idle') {
         setEngine({ checked: true, ok: false, idle: true });
@@ -110,11 +115,12 @@ function App() {
   useEffect(() => {
     let alive = true;
     const tick = async () => {
+      const seq = ++jobsTickSeq.current;
       try {
         const data = await api.musicJobs();
         const feed = data.items ?? [];
         const active = runningJob(feed);
-        if (!alive) return;
+        if (!alive || seq !== jobsTickSeq.current) return;
         // Un MP3 nuevo o borrado cambia la huella: avisar a BIBLIOTECA.
         const version = data.library_version ?? null;
         const prevVersion = libraryVersionRef.current;
@@ -151,7 +157,7 @@ function App() {
           </div>
           <div>
             <h1 className="text-[13.5px] font-extrabold tracking-tight leading-none">MUSICIA</h1>
-            <span className="label text-[8px] mt-0.5 block">estudio local v1</span>
+            <span className="label text-[11px] mt-0.5 block">estudio local</span>
           </div>
         </div>
 
@@ -162,7 +168,7 @@ function App() {
               <Icon size={14} strokeWidth={2.2} />
               <span className="flex flex-col leading-tight flex-1">
                 <span>{label}</span>
-                <span className="text-[9px] text-[var(--faint)] font-sans tracking-normal">{hint}</span>
+                <span className="text-[11px] text-[var(--faint)] font-sans tracking-normal">{hint}</span>
               </span>
               {tab === id && <span className="w-1.5 h-1.5 rounded-full bg-[var(--acc)] shadow-[0_0_6px_var(--acc)]" />}
             </button>
@@ -198,7 +204,7 @@ function App() {
                         : 'bg-[var(--err)]'
                 }`}
               />}
-            <span className="mono text-[9.5px] tracking-[0.1em] uppercase text-[var(--muted)] leading-tight">
+            <span className="mono text-[11px] tracking-[0.1em] uppercase text-[var(--muted)] leading-tight">
               <span className="block">
                 {!engine.checked
                   ? 'MOTOR'
@@ -264,7 +270,16 @@ function App() {
                   : engine.idle || engine.starting || engine.stopping
                     ? 'text-[var(--muted)] border-[var(--line)]'
                     : 'text-[var(--err)] border-[rgba(255,92,92,0.45)]'
-              }`}>
+              }`}
+                title={engine.ok
+                  ? 'El motor está cargado y responde.'
+                  : engine.idle
+                    ? 'La API está viva y el motor apagado: el primer trabajo lo despierta.'
+                    : engine.stopping
+                      ? 'El motor se está apagando.'
+                      : engine.starting
+                        ? 'El motor se está cargando.'
+                        : 'La API o el motor no responden. Revisa que los servicios estén arrancados.'}>
                 {engine.ok ? 'ACTIVO' : engine.idle ? 'EN REPOSO' : engine.stopping ? 'DETENIENDO' : engine.starting ? 'CONECTANDO' : 'ERROR'}
               </span>
             )}

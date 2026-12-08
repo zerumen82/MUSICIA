@@ -162,6 +162,52 @@ class PreviewApiTest(unittest.TestCase):
         self.assertEqual(main.remix_jobs, before)
         self.assertEqual(list(self.folder.iterdir()), [self.folder / "original.wav"])
 
+    def test_project_scopes_send_the_measured_key_scale(self):
+        """full/region/groups reciben la tonalidad medida, no una inventada."""
+        info = {"key": "F# minor", "tonic": "F#", "mode": "minor",
+                "confident": True, "correlation": 0.7, "margin": 0.2, "frames": 40}
+        cases = (
+            {"scope": "full", "prompt": "Rock con guitarras"},
+            {"scope": "region", "region_start": 0.4, "region_end": 1.2,
+             "prompt": "Cambia el coro"},
+            {"scope": "groups",
+             "groups": {"vocals": "keep", "drums": "transform",
+                        "bass": "keep", "other": "keep"},
+             "prompt": "Cambia la batería"},
+        )
+        with patch.object(main, "_cached_detect_key",
+                          new=AsyncMock(return_value=(info, None))):
+            for body_extra in cases:
+                body = {"source_name": "original.wav", "source_kind": "output", **body_extra}
+                with self.subTest(scope=body_extra["scope"]):
+                    response = self.client.post("/music/remix/preview", json=body)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    result = response.json()
+                    self.assertEqual(result["effective_parameters"]["key_scale"], "F# minor")
+                    self.assertEqual(result["provenance"]["key_scale"], "source_analysis")
+                    self.assertFalse(any("tonalidad" in warning for warning in result["warnings"]))
+                    self.assertEqual(result["operations"]["source_key"]["key"], "F# minor")
+                    expected = project_generation(
+                        RemixProjectRequest(**body), self.folder / "original.wav", None,
+                        main.settings, key_info=info)
+                    expected_payload = main.music.build_payload(expected)
+                    if body_extra["scope"] == "groups":
+                        # El material a transformar aún no existe: el preview lo declara pendiente.
+                        expected_payload["src_audio_path"] = None
+                    self.assertEqual(result["effective_parameters"], expected_payload)
+
+    def test_project_scopes_declare_an_unconfident_key(self):
+        info = {"confident": False, "key": None, "error": "pocas tramas tonales"}
+        with patch.object(main, "_cached_detect_key",
+                          new=AsyncMock(return_value=(None, "pocas tramas tonales"))):
+            result = self.client.post("/music/remix/preview", json={
+                "source_name": "original.wav", "source_kind": "output",
+                "scope": "full", "prompt": "Rock con guitarras"}).json()
+        self.assertEqual(result["effective_parameters"]["key_scale"], "")
+        self.assertEqual(result["provenance"]["key_scale"], "not_detected")
+        self.assertTrue(any("tonalidad fiable" in warning for warning in result["warnings"]))
+        self.assertEqual(result["operations"]["source_key"], info)
+
     def test_deterministic_preview_omits_seed_and_engine(self):
         result = self.client.post("/music/remix/preview", json={
             "source_name": "original.wav", "scope": "groups", "seed": 47,
@@ -178,7 +224,7 @@ class PreviewApiTest(unittest.TestCase):
         self.assertEqual(main.remix_jobs, before)
 
     def test_voice_base_preparation_respects_native_bpm_and_user_duration(self):
-        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz", duration_seconds=240, seed=932)
+        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz", base_mode="cover", duration_seconds=240, seed=932)
         generation = main._prepare_ai_generation(request, self.folder / "original.wav", {"bpm": 128, "duration_seconds": 2})
         result = main.music.preview(generation)
         self.assertEqual(result["effective_parameters"]["bpm"], 128)
@@ -186,6 +232,136 @@ class PreviewApiTest(unittest.TestCase):
         self.assertEqual(result["effective_parameters"]["lyrics"], main.settings.generation.instrumental_marker)
         self.assertEqual(result["effective_parameters"]["seed"], 932)
         self.assertFalse(result["effective_parameters"]["use_random_seed"])
+        # El modo cover (opción explícita) reestiliza la mezcla a la fuerza
+        # de config si no llega una manual, y sin tonalidad confiada no se envía.
+        self.assertEqual(result["effective_parameters"]["task_type"], "cover")
+        self.assertEqual(result["effective_parameters"]["src_audio_path"], str(self.folder / "original.wav"))
+        self.assertEqual(result["effective_parameters"]["audio_cover_strength"],
+                         main.settings.generation.vocal_base_cover_strength)
+        self.assertEqual(result["effective_parameters"]["key_scale"], "")
+
+    def test_voice_preview_declares_separated_instrumental_as_pending(self):
+        response = self.client.post("/audio/remix/ai/preview", json={
+            "file_name": "original.wav", "source_kind": "output",
+            "prompt": "techno cover con voz", "mode": "voz", "base_mode": "cover",
+        })
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        # El cover oye el instrumental separado, que aún no existe: se declara
+        # pendiente en vez de fingir la ruta de la mezcla original.
+        self.assertEqual(result["effective_parameters"]["task_type"], "cover")
+        self.assertIsNone(result["effective_parameters"]["src_audio_path"])
+        self.assertEqual(result["provenance"]["src_audio_path"], "pending_derived_material")
+        self.assertTrue(result["pending_material"])
+        self.assertEqual(result["pending_material"][0]["parameter"], "src_audio_path")
+
+    def test_voice_execution_can_hear_the_separated_instrumental(self):
+        stem = self.folder / "original-orig-base.mp3"
+        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz", base_mode="cover")
+        generation = main._prepare_ai_generation(
+            request, self.folder / "original.wav",
+            {"bpm": 128, "duration_seconds": 2}, None, stem,
+        )
+        self.assertEqual(generation.task_type, "cover")
+        self.assertEqual(generation.source_path, str(stem))
+
+    def test_voice_base_uses_manual_strength_and_confident_key(self):
+        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz", base_mode="cover", cover_strength=0.8)
+        generation = main._prepare_ai_generation(
+            request, self.folder / "original.wav", {"bpm": 128, "duration_seconds": 2},
+            {"key": "A minor", "confident": True},
+        )
+        result = main.music.preview(generation)
+        self.assertEqual(result["effective_parameters"]["audio_cover_strength"], 0.8)
+        self.assertEqual(result["effective_parameters"]["key_scale"], "A minor")
+
+    def test_voice_base_defaults_to_prompt_only(self):
+        # Decisión 2026-12-07: el prompt manda. La base sale del texto, sin
+        # audio de origen; el tempo y la tonalidad medidos viajan como
+        # condicionamiento y la voz se cuadra después.
+        request = main.AiRemixRequest(file_name="original.wav", prompt="hard techno, 4x4 kick", mode="voz")
+        generation = main._prepare_ai_generation(
+            request, self.folder / "original.wav", {"bpm": 168, "duration_seconds": 2},
+            {"key": "A minor", "confident": True},
+        )
+        self.assertEqual(generation.task_type, "text2music")
+        self.assertIsNone(generation.source_path)
+        self.assertEqual(generation.bpm, 168)
+        self.assertEqual(generation.key_scale, "A minor")
+        self.assertEqual(generation.batch_size, 1)
+        result = main.music.preview(generation)
+        self.assertNotIn("src_audio_path", result["effective_parameters"])
+        self.assertEqual(result["effective_parameters"]["task_type"], "text2music")
+        self.assertEqual(result["effective_parameters"]["key_scale"], "A minor")
+
+    def test_voice_base_batch_is_one_by_default(self):
+        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz")
+        generation = main._prepare_ai_generation(
+            request, self.folder / "original.wav", {"bpm": 128, "duration_seconds": 2}
+        )
+        result = main.music.preview(generation)
+        self.assertEqual(main.settings.generation.vocal_base_batch_size, 1)
+        self.assertEqual(generation.batch_size, 1)
+        self.assertEqual(result["effective_parameters"]["batch_size"], 1)
+        # El lote global (CREAR y demás remixes) no se toca.
+        self.assertEqual(main.settings.generation.batch_size, 2)
+
+    def test_vocal_base_key_prefers_the_separated_instrumental(self):
+        base = self.folder / "original-orig-base.mp3"
+        base.write_bytes(b"")
+
+        async def fake_key(path, **_kwargs):
+            if Path(path).name.endswith("-orig-base.mp3"):
+                return {"key": "A minor", "confident": True, "correlation": 0.68}, None
+            raise AssertionError("no debe medir la mezcla si el instrumental responde")
+
+        with patch.object(main, "_cached_detect_key", new=fake_key):
+            info, error, origin = asyncio.run(
+                main._vocal_base_key(self.folder / "original.wav", base)
+            )
+        self.assertEqual(info["key"], "A minor")
+        self.assertIsNone(error)
+        self.assertEqual(origin, "instrumental")
+
+    def test_vocal_base_key_falls_back_to_the_original_mix(self):
+        base = self.folder / "original-orig-base.mp3"
+        base.write_bytes(b"")
+
+        async def fake_key(path, **_kwargs):
+            if Path(path).name.endswith("-orig-base.mp3"):
+                return None, "sin tramas en el instrumental"
+            return {"key": "F minor", "confident": True, "correlation": 0.55}, None
+
+        with patch.object(main, "_cached_detect_key", new=fake_key):
+            info, _error, origin = asyncio.run(
+                main._vocal_base_key(self.folder / "original.wav", base)
+            )
+        self.assertEqual(info["key"], "F minor")
+        self.assertEqual(origin, "mezcla original (respaldo)")
+
+    def test_vocal_base_key_never_invents_a_key(self):
+        base = self.folder / "original-orig-base.mp3"
+        base.write_bytes(b"")
+
+        async def fake_key(_path, **_kwargs):
+            return None, "no hay tramas tonales suficientes"
+
+        with patch.object(main, "_cached_detect_key", new=fake_key):
+            info, error, origin = asyncio.run(
+                main._vocal_base_key(self.folder / "original.wav", base)
+            )
+        self.assertIsNone(info)
+        self.assertIn("tramas", error)
+        self.assertIsNone(origin)
+
+    def test_voice_base_discards_unconfident_key(self):
+        request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz")
+        generation = main._prepare_ai_generation(
+            request, self.folder / "original.wav", {"bpm": 128, "duration_seconds": 2},
+            {"key": "C major", "confident": False},
+        )
+        result = main.music.preview(generation)
+        self.assertIn(result["effective_parameters"]["key_scale"], (None, ""))
 
     def test_unknown_generated_seed_does_not_inherit_source_seed_or_payload(self):
         source, target = self.folder / "original.wav", self.folder / "generated.wav"

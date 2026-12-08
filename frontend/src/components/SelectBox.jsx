@@ -70,7 +70,7 @@ export default function SelectBox({ label, options, value, onChange, placeholder
         place();
         setOpen(true);
       }}
-        className={`btn btn-ghost h-8 px-2.5 gap-1.5 max-w-[280px] ${current ? '!border-[var(--line-strong)] !text-[var(--text)]' : ''}`}>
+        className={`btn btn-ghost btn-sm px-2.5 gap-1.5 max-w-[280px] ${current ? '!border-[var(--line-strong)] !text-[var(--text)]' : ''}`}>
         {label && <span className="text-[13px] text-[var(--text)]">{label}</span>}
         <span className={`text-[14px] truncate text-[var(--text)] ${mono ? 'mono' : ''}`}>
           {current ? current.label : placeholder}

@@ -44,9 +44,11 @@ def _ace_step_active() -> bool:
     La separación será más lenta pero no se corta ni deja el motor colgado.
     """
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8001/health", timeout=3) as r:
+        from config import get_settings
+        url = get_settings().acestep.endpoint(get_settings().acestep.health_path)
+        with urllib.request.urlopen(url, timeout=3) as r:
             return r.status == 200
-    except Exception:
+    except Exception:  # noqa: BLE001 - sin motor respondiendo, no hay contención que evitar
         return False
 
 
@@ -280,10 +282,13 @@ class SeparatorService:
 
     @staticmethod
     def separate(source: Path, out_dir: Path, stem_name: str,
-                 cancelled: Callable[[], bool] | None = None, settings=None) -> dict:
+                 cancelled: Callable[[], bool] | None = None, settings=None,
+                 targets: dict[str, Path] | None = None) -> dict:
         """Separa `source` en voz y base usando demucs.
 
-        Escribe `{stem_name}-voces.mp3` y `{stem_name}-base.mp3` en `out_dir`.
+        Escribe `{stem_name}-voces.mp3` y `{stem_name}-base.mp3` en `out_dir`,
+        salvo que `targets` fije rutas ya reservadas por el llamador (así una
+        segunda separación numera en vez de pisar la anterior).
         Lanza RuntimeError con el motivo real si algo falla (nunca finge).
         """
         # Guard barato y sin cache: un negativo cacheado (bug 2026-10-10) no
@@ -329,7 +334,7 @@ class SeparatorService:
 
             results = {}
             for label, src in (("voces", vocals), ("base", base)):
-                target = out_dir / f"{stem_name}-{label}.mp3"
+                target = (targets or {}).get(label) or (out_dir / f"{stem_name}-{label}.mp3")
                 proc = run_cancellable_process(
                     ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
                      "-c:a", "libmp3lame", "-b:a", settings.export_bitrate, str(target)],

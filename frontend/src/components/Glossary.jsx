@@ -185,7 +185,7 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
         {extra}
         </div>
         {description ? <StyleDescription description={description} label={text} collapsible />
-          : <span className="mono text-[8px] px-2 pb-1 text-[var(--faint)]">{NO_DESCRIPTION}</span>}
+          : <span className="mono text-[11px] px-2 pb-1 text-[var(--faint)]">{NO_DESCRIPTION}</span>}
       </div>
     );
   };
@@ -207,7 +207,7 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
   return (
     <span className="relative inline-flex" ref={ref}>
       <button type="button" onClick={() => setOpen((o) => !o)} title="Glosario de estilos del modelo (y combinaciones reales)"
-        className={`btn btn-ghost h-3.5 px-1.5 text-[8px] leading-none gap-1 ${open ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}>
+        className={`btn btn-ghost h-3.5 px-1.5 text-[11px] leading-none gap-1 ${open ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}>
         <BookOpen size={9} /> GLOSARIO
       </button>
       {open && box && (
@@ -232,25 +232,25 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
                 <span className="label">COMBINAR</span>
                 {pick.map((p) => (
                   <button type="button" key={p} onClick={() => togglePick(p)} title="Quitar de la combinación"
-                    className="mono text-[10px] px-1.5 py-0.5 border border-[var(--acc-line)] text-[var(--acc)]">
+                    className="mono text-[11px] px-1.5 py-0.5 border border-[var(--acc-line)] text-[var(--acc)]">
                     {p} ×
                   </button>
                 ))}
                 {pick.length < 2 && (
-                  <span className="text-[10px] text-[var(--faint)]">elige 2 con ⇄</span>
+                  <span className="text-[11px] text-[var(--faint)]">elige 2 con ⇄</span>
                 )}
               </div>
               {pick.length === 2 && (
                 combos === null ? (
-                  <span className="text-[10px] text-[var(--faint)]">buscando…</span>
+                  <span className="text-[11px] text-[var(--faint)]">buscando…</span>
                 ) : combos.error ? (
-                  <span className="text-[10px] text-[var(--faint)]">{combos.error}</span>
+                  <span className="text-[11px] text-[var(--faint)]">{combos.error}</span>
                 ) : combos.items?.length > 0 ? (
                   <div className="flex flex-col">
                     {combos.items.map((item) => row(item, item, null, descriptionFor(combos.descriptions, item)))}
                   </div>
                 ) : (
-                  <span className="text-[10px] text-[var(--faint)]">
+                  <span className="text-[11px] text-[var(--faint)]">
                     el modelo no tiene esa combinación
                   </span>
                 )
@@ -285,13 +285,13 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
             <div className="flex flex-col">
               {items.map((item) => row(item, item, pickBtn(item), descriptionFor(current?.descriptions, item)))}
               {!busy && foot === 'ready' && items.length === 0 && (
-                <span className="text-[10px] text-[var(--faint)] px-1">nada por aquí</span>
+                <span className="text-[11px] text-[var(--faint)] px-1">nada por aquí</span>
               )}
             </div>
           </div>
           </div>
 
-          <div className="mono text-[9.5px] text-[var(--faint)] border-t border-[var(--line)] pt-1 shrink-0">
+          <div className="mono text-[11px] text-[var(--faint)] border-t border-[var(--line)] pt-1 shrink-0">
             {foot === 'ready'
               ? `${current.total.toLocaleString('es')} entradas${query ? ' para «' + query + '»' : ''} · whitelist del motor`
               : foot === 'missing'

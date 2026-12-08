@@ -26,6 +26,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from audio_service import process_audio  # noqa: E402
 from mixer_service import (  # noqa: E402
+    PEAK_GUARD_MARGIN,
     TARGET_TP,
     MixerService,
     master_peak_guard,
@@ -72,8 +73,10 @@ class PeakCorrectionTest(unittest.TestCase):
             out.write_bytes(b"x")
             filters: list[str] = []
             info, gain = master_peak_guard(filters.append, out, "loudnorm=measured", -1.0)
-        self.assertEqual(gain, -1.14)
-        self.assertEqual(filters, ["loudnorm=measured,volume=-1.14dB"])
+        # El residuo (-1,14) más el margen declarado: el MP3 recodificado
+        # no puede volver a quedarse a centésimas del techo.
+        self.assertEqual(gain, round(-1.14 - PEAK_GUARD_MARGIN, 4))
+        self.assertEqual(filters, [f"loudnorm=measured,volume={gain}dB"])
         self.assertEqual(info["input_tp"], -1.0)
 
     @patch("mixer_service.measure_loudness")
@@ -88,11 +91,31 @@ class PeakCorrectionTest(unittest.TestCase):
             out.write_bytes(b"x")
             filters: list[str] = []
             _, gain = master_peak_guard(filters.append, out, "loudnorm=measured", -1.0)
-        self.assertEqual(gain, -1.9)
+        first = round(-1.5 - PEAK_GUARD_MARGIN, 4)
+        second = round(first - 0.4 - PEAK_GUARD_MARGIN, 4)
+        self.assertEqual(gain, second)
         self.assertEqual(filters, [
-            "loudnorm=measured,volume=-1.5dB",
-            "loudnorm=measured,volume=-1.9dB",
+            f"loudnorm=measured,volume={first}dB",
+            f"loudnorm=measured,volume={second}dB",
         ])
+
+    @patch("mixer_service.measure_loudness")
+    def test_guard_does_not_lose_the_master_for_a_hundredth_over_the_limit(self, measure):
+        # Caso real 2026-12-07 (job 72cdc252): el máster quedó a -0,95 dBTP
+        # y se descartaron 3 minutos de GPU. Con el margen, la corrección
+        # baja del techo en la primera pasada.
+        measure.side_effect = [
+            {"input_i": -13.5, "input_tp": -0.95},
+            {"input_i": -13.65, "input_tp": -1.0},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "master.mp3"
+            out.write_bytes(b"x")
+            filters: list[str] = []
+            info, gain = master_peak_guard(filters.append, out, "loudnorm=measured", -1.0)
+            self.assertTrue(out.exists())
+        self.assertLessEqual(info["input_tp"], -1.0)
+        self.assertEqual(gain, round(-0.05 - PEAK_GUARD_MARGIN, 4))
 
     @patch("mixer_service.measure_loudness", return_value={"input_i": -14.0, "input_tp": 0.5})
     def test_guard_removes_the_output_when_it_cannot_reach_the_limit(self, _measure):
@@ -231,19 +254,30 @@ class FichaPeakTest(unittest.TestCase):
             outputs = Path(folder)
             with_peak = outputs / "con-pico.mp3"
             with_peak.write_bytes(b"x")
-            main._write_ficha(with_peak, {
-                "prompt": "gabber", "task_type": "remix", "peak_gain_db": -0.27,
-                "target_true_peak_dbtp": -1.0,
-                "loudness": {"input_i": -13.86, "input_tp": -1.09},
-            })
+            source = outputs / "fuente.mp3"
+            source.write_bytes(b"s")
+            main._write_ficha(source, {"prompt": "gabber"})
+            main._carry_ficha(
+                source, with_peak, "remix",
+                peak_gain_db=-0.27, target_true_peak_dbtp=-1.0,
+                published_true_peak_dbtp=-1.09,
+                coherence={
+                    "key_match": False, "tempo_match": True,
+                    "transpose_semitones": 0, "base_key": "E major",
+                    "source_key": "A# minor",
+                },
+            )
             (outputs / "sin-ficha.mp3").write_bytes(b"y")
             with patch.object(main.settings.paths, "outputs_dir", str(outputs)):
                 data = asyncio.run(main.music_library())
         items = {item["name"]: item for item in data["items"]}
         self.assertEqual(items["con-pico.mp3"]["published_true_peak_dbtp"], -1.09)
         self.assertEqual(items["con-pico.mp3"]["peak_gain_db"], -0.27)
+        self.assertEqual(items["con-pico.mp3"]["coherence"]["key_match"], False)
+        self.assertEqual(items["con-pico.mp3"]["coherence"]["base_key"], "E major")
         self.assertIsNone(items["sin-ficha.mp3"]["published_true_peak_dbtp"])
         self.assertIsNone(items["sin-ficha.mp3"]["peak_gain_db"])
+        self.assertIsNone(items["sin-ficha.mp3"]["coherence"])
 
 
 class AudioHandleTest(unittest.IsolatedAsyncioTestCase):

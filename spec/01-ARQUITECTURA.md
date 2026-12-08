@@ -83,6 +83,7 @@ La rejilla expresa intención al motor mediante texto, sin garantizar que reprod
 | POST | `/music/remix/separate` | producir los cuatro grupos reales y su identidad de origen |
 | POST | `/music/remix/preview` | validar proyecto sobre original y mostrar operaciones/parámetros efectivos; declarar material aún pendiente |
 | POST | `/music/remix/project` | ejecutar cover, repaint o conservar/transformar/quitar grupos |
+| POST | `/music/remix/project/{job_id}/stop` | pedir parada de una secuencia: se entrega lo hecho hasta el paso actual |
 | POST | `/audio/remix/ai/preview` | preview de remix compatible, incluida voz original + base nueva |
 | POST | `/audio/remix/ai` | voz/base o cover: separar/generar/cuadrar/mezclar según operación |
 | GET | `/audio/remix/ai/{job_id}` | estado y resultados de remix, incluido proyecto integral |
@@ -90,6 +91,7 @@ La rejilla expresa intención al motor mediante texto, sin garantizar que reprod
 | POST | `/audio/tempo`, `/audio/loop`, `/audio/crossfade` | herramientas de tempo/loop/transición |
 | GET | `/music/style_options`, `/music/genre_glossary`, `/music/genre_glossary/combine` | opciones y glosario del catálogo real |
 | POST | `/music/enhance_prompt`, `/audio/remix_prompt` | propuestas optativas; no sustituir intención sin decisión del usuario |
+| POST | `/music/style-english` | enseña el estilo en inglés tal como viajará; una caption inglesa no se reescribe |
 | POST | `/music/write_lyrics` | borrador de letra mediante LM local |
 | GET | `/` | UI de `frontend/dist` |
 

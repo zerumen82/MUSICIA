@@ -1,12 +1,21 @@
-#!/usr/bin/env python3
+"""Regenera el catálogo de estilos desde su copia de seguridad local.
+
+Herramienta de mantenimiento: no hace nada al importarse. Necesita
+`style_catalog_backup.json` (copia local, ignorada por git) junto al catálogo:
+
+    python backend/regenerate_catalog.py
+"""
+from __future__ import annotations
+
 import json
+from pathlib import Path
 
-# Cargar el backup
-with open('style_catalog_backup.json', 'r', encoding='utf-8-sig') as f:
-    catalog = json.load(f)
+BASE_DIR = Path(__file__).resolve().parent
+BACKUP_PATH = BASE_DIR / "style_catalog_backup.json"
+CATALOG_PATH = BASE_DIR / "style_catalog.json"
 
-# Aplicar las nuevas cláusulas basadas en corpus real
-new_clauses = {
+# Cláusulas nuevas basadas en corpus real.
+NEW_CLAUSES = {
     '4x4 (bombo a cada pulso)': 'a steady four-on-the-floor kick drum',
     'Doble bombo': 'aggressive double bass drumming',
     'A toda velocidad': 'a fast, energetic tempo',
@@ -37,14 +46,18 @@ new_clauses = {
     'Sin voz': 'instrumental with no vocals',
 }
 
-# Aplicar
-for mod in catalog['modifiers']:
-    if mod['label'] in new_clauses:
-        mod['clause'] = new_clauses[mod['label']]
-        print(f"Actualizado: {mod['label']} -> {mod['clause']}")
 
-# Guardar con codificación UTF-8
-with open('style_catalog.json', 'w', encoding='utf-8') as f:
-    json.dump(catalog, f, indent=2, ensure_ascii=False)
+def regenerate(backup: Path = BACKUP_PATH, target: Path = CATALOG_PATH) -> None:
+    if not backup.is_file():
+        raise FileNotFoundError(f"No existe la copia de seguridad: {backup}")
+    catalog = json.loads(backup.read_text(encoding="utf-8-sig"))
+    for mod in catalog["modifiers"]:
+        if mod["label"] in NEW_CLAUSES:
+            mod["clause"] = NEW_CLAUSES[mod["label"]]
+            print(f"Actualizado: {mod['label']} -> {mod['clause']}")
+    target.write_text(json.dumps(catalog, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Catálogo regenerado: {target}")
 
-print('\nArchivo regenerado con clausulas nuevas y codificacion UTF-8')
+
+if __name__ == "__main__":
+    regenerate()

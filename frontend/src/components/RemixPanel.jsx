@@ -71,12 +71,12 @@ export default function RemixPanel({ onRun, result, fileName, sourceKind = null,
         <span className="label shrink-0">FUNDIDOS</span>
         <input type="range" min={0} max={6000} step={250} value={fadeIn}
           onChange={(e) => setFadeIn(Number(e.target.value))} className="w-28" />
-        <span className="mono text-[10px] text-[var(--faint)] w-10">in {fadeIn / 1000}s</span>
+        <span className="mono text-[11px] text-[var(--faint)] w-10">in {fadeIn / 1000}s</span>
         <input type="range" min={0} max={6000} step={250} value={fadeOut}
           onChange={(e) => setFadeOut(Number(e.target.value))} className="w-28" />
-        <span className="mono text-[10px] text-[var(--faint)] w-10">out {fadeOut / 1000}s</span>
+        <span className="mono text-[11px] text-[var(--faint)] w-10">out {fadeOut / 1000}s</span>
         <button onClick={() => setReverse(!reverse)}
-          className={`btn h-8 px-3 shrink-0 ${reverse ? 'btn-signal' : 'btn-ghost'}`}>
+          className={`btn btn-sm px-3 shrink-0 ${reverse ? 'btn-signal' : 'btn-ghost'}`}>
           INVERTIR
         </button>
       </div>
@@ -87,11 +87,11 @@ export default function RemixPanel({ onRun, result, fileName, sourceKind = null,
           className="px-3 py-2 text-[13px] bg-transparent outline-none border border-[var(--line)] focus:border-[var(--acc-line)] flex-1 min-w-0" />
       </div>
       <div className="flex items-center gap-3">
-        <button onClick={run} disabled={!dirty || blocked} className="btn btn-signal h-10 px-6">
+        <button onClick={run} disabled={!dirty || blocked} className="btn btn-signal btn-md px-6">
           {running ? <><Loader2 size={13} className="animate-spin" /> PROCESANDO…</> : <><SlidersHorizontal size={13} /> APLICAR REMIX</>}
         </button>
-        {!dirty && !running && <span className="mono text-[10px] text-[var(--faint)]">ajusta algún control para poder aplicar</span>}
-        {running && <span className="mono text-[10px] text-[var(--muted)]">procesando en local (puede tardar según la duración)…</span>}
+        {!dirty && !running && <span className="mono text-[11px] text-[var(--faint)]">ajusta algún control para poder aplicar</span>}
+        {running && <span className="mono text-[11px] text-[var(--muted)]">procesando en local (puede tardar según la duración)…</span>}
       </div>
       {result?.ok === false && <p className="mono text-[10.5px] st-err">{result.error}</p>}
       {error && <p role="alert" className="mono text-[10.5px] st-err">{error}</p>}

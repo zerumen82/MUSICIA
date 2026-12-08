@@ -115,12 +115,12 @@ export default function AudioComparator({ tracks, interval = null, nudgeStep = n
     <span className="label">COMPARAR ORIGINAL Y VARIANTES · MISMO TRAMO</span>
     <div role="group" aria-label="Audio de la comparación" className="flex gap-2 flex-wrap">
       {tracks.map((track) => <button key={track.id} type="button" aria-pressed={track.id === active.id} onClick={() => choose(track)}
-        className={`btn h-8 px-3 ${track.id === active.id ? 'btn-signal' : 'btn-ghost'}`}>{track.label}</button>)}
+        className={`btn btn-sm px-3 ${track.id === active.id ? 'btn-signal' : 'btn-ghost'}`}>{track.label}</button>)}
     </div>
     <audio ref={audio} preload="metadata" onTimeUpdate={tick} onPlay={() => { resume.current = true; setPlaying(true); }} onPause={() => setPlaying(false)}
       onEnded={() => { resume.current = false; setPlaying(false); }} onError={() => setError(`No se puede reproducir ${active.label}`)} aria-label="Reproductor de comparación" />
     <div className="flex items-center gap-3 flex-wrap">
-      <button type="button" disabled={!ready || !bounds.valid} onClick={toggle} className="btn btn-ghost h-8 px-3" aria-label={playing ? 'Pausar comparación' : 'Reproducir comparación'}>{playing ? 'PAUSAR' : 'ESCUCHAR'}</button>
+      <button type="button" disabled={!ready || !bounds.valid} onClick={toggle} className="btn btn-ghost btn-sm px-3" aria-label={playing ? 'Pausar comparación' : 'Reproducir comparación'}>{playing ? 'PAUSAR' : 'ESCUCHAR'}</button>
       <input type="range" aria-label="Posición compartida A/B" disabled={!ready || !bounds.valid} min={bounds.start} max={bounds.end ?? bounds.start} step={Number(nudgeStep) > 0 ? nudgeStep : undefined} value={comparisonPosition(time, bounds)} onKeyDown={(event) => {
         const direction = arrowDirection(event.key);
         const next = direction ? nudgePosition(audio.current?.currentTime ?? time, bounds, direction, nudgeStep) : null;
@@ -128,15 +128,15 @@ export default function AudioComparator({ tracks, interval = null, nudgeStep = n
         event.preventDefault();
         seek(next);
       }} onChange={(event) => seek(event.target.value)} className="flex-1 min-w-28" />
-      <span className="mono text-[10px]">{comparisonPosition(time, bounds).toFixed(1)} s</span>
+      <span className="mono text-[11px]">{comparisonPosition(time, bounds).toFixed(1)} s</span>
     </div>
     <div className="flex gap-3 flex-wrap">
       <label className="label">DESDE <input className={field} aria-label="Inicio de comparación" type="number" step="any" min="0" max={bounds.duration ?? undefined} value={range?.start ?? 0} onChange={(event) => changeRange('start', event.target.value)} /> s</label>
       <label className="label">HASTA <input className={field} aria-label="Final de comparación" type="number" step="any" min="0" max={bounds.duration ?? undefined} value={range?.end ?? bounds.duration ?? ''} onChange={(event) => changeRange('end', event.target.value)} /> s</label>
     </div>
-    {!ready && <p role="status" className="mono text-[10px] text-[var(--faint)]">Leyendo duración real de los audios…</p>}
-    {ready && !bounds.valid && <p role="alert" className="mono text-[10px] st-err">Elige un intervalo con final posterior al inicio dentro de todos los audios.</p>}
-    <p className="mono text-[10px] text-[var(--faint)]">Al cambiar de audio se conserva la posición y la reproducción. El intervalo común llega hasta el audio más corto.{ready && bounds.valid ? ` Tramo efectivo: ${bounds.start.toFixed(1)}–${bounds.end.toFixed(1)} s.` : ''}</p>
-    {error && <p role="alert" className="mono text-[10px] st-err">{error}</p>}
+    {!ready && <p role="status" className="mono text-[11px] text-[var(--faint)]">Leyendo duración real de los audios…</p>}
+    {ready && !bounds.valid && <p role="alert" className="mono text-[11px] st-err">Elige un intervalo con final posterior al inicio dentro de todos los audios.</p>}
+    <p className="mono text-[11px] text-[var(--faint)]">Al cambiar de audio se conserva la posición y la reproducción. El intervalo común llega hasta el audio más corto.{ready && bounds.valid ? ` Tramo efectivo: ${bounds.start.toFixed(1)}–${bounds.end.toFixed(1)} s.` : ''}</p>
+    {error && <p role="alert" className="mono text-[11px] st-err">{error}</p>}
   </div>;
 }

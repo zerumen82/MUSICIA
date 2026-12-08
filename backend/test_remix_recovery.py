@@ -40,9 +40,11 @@ class DownloadedRemixTest(unittest.IsolatedAsyncioTestCase):
         self.audio.export(self.source, format="wav").close()
         self.groups = {item["id"]: "keep" for item in self.settings.remix.groups}
         self.groups.update(drums="transform", bass="transform", other="transform")
+        # El fixture simula un lote de 2 ya descargado: lo pide explícito para
+        # no depender del nuevo defecto de 1 (2026-12-07).
         self.request = RemixProjectRequest(source_name=self.source.name, source_kind="upload",
             prompt="Original prompt", scope="groups", groups=self.groups,
-            duration_seconds=4, transition_seconds=0.1)
+            batch_size=2, duration_seconds=4, transition_seconds=0.1)
         self.originals = {}
         for key in self.groups:
             path = self.work / f"tempo-{key}.wav"

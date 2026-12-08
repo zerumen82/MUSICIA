@@ -15,7 +15,7 @@ Esta tabla sustituye como estado vigente las frases de pendientes de las pasadas
 | B9b / estilos | Cierre técnico, principal/matices y herencia por papel; UI por grupos verificada el 22/10 y nuevamente el 26/10; A/B tiene audio válido | Escucha A/B y fidelidad musical/negaciones audibles del caso por pistas. Un caption sin contradicción no prueba ausencia de bombo |
 | R9/R10 | Implementación y verificaciones parciales de preview, envío y formularios | Cierre completo de criterios CII: comparación A/B, selección regional, trazabilidad y todos los recorridos UI; spec/02 y spec/06 |
 | B6 | Correcciones de octava/medición/DSP y regresiones reales parciales, incluidas evidencias del 22/10 | Consolidar variantes y recorridos contra todos sus criterios; no atribuir al audio el BPM pedido sin medida acreditada |
-| B7 / F3 | Diagnóstico escuchado: C (voz original + base nueva) «MUY BIEN», A/B por pistas mejorables; mejoras posteriores B8/B9b/R19 | Nueva escucha y fidelidad general, aislamiento y comportamiento de las demás opciones; memory 2026-10-20 (5) |
+| B7 / F3 | Diagnóstico escuchado: C (voz original + base nueva) «MUY BIEN», A/B por pistas mejorables; mejoras posteriores B8/B9b/R19. El 2026-12-06 el modo voz pasa a base `cover` del **instrumental separado**, tonalidad estimada, cuadre por BPM/fase medidos, transposición de la voz dentro de ±2 semitonos y marcado `key_match`/`tempo_match` sin descartar variantes; job GPU `bca3dfbe` con v1 en A# menor (coincide) y v2 en E mayor (−6, marcada y avisada) | Nueva escucha del montaje cover (la anterior era con `text2music`), fidelidad general, aislamiento y demás opciones; la transposición dentro del límite está probada con DSP real, pero el job GPU solo ejercitó la rama de límite excedido; memory 2026-10-20 (5) y 2026-12-06 |
 | Q2 | Cancelación implementada, contratos backend y cancelación real de Crear en Vite/StrictMode verificados el 11/11 | `strictmode-cancel-01` PASS: job cancelado, controles recuperados y motor idle. Falta cierre integral, incluido remix real y demás fases/errores; no cerrado por ese caso |
 | R18 | Implementado; ciclos históricos y generación/reposo/cancelación durante inicialización verificados el 11/11; cold y SALIR preservan fixture ajena | Cierre integral de todas las rutas GPU de error/cancelación sigue abierto. Ciclos lazy y casos Crear actuales no sustituyen todos los recorridos de remix |
 | R17 | PASS limitado del contrato de entrega con audio guardado, 22/10; regresiones preservadas el 26/10 | No certifica uniformidad musical. R19 sustituye continuación y recorte único en la ampliación nueva de Por pistas |
@@ -74,6 +74,24 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 | T4 | `backend/venv` con pip antiguo (Python 3.10) | avisos e instalaciones lentas | `python -m pip install -U pip` dentro de ese venv, con acuerdo |
 | T5 | pip global del usuario con índice NVIDIA roto (DNS) | ralentiza instalaciones pip del sistema | quitar `extra-index-url` de la config global de pip, con acuerdo |
 
+**Auditoría de código 2026-12-06:** A1–A11 **corregidas y verificadas** el 2026-12-06 (1.3.81, ver `memory.md`); A12 (cifras documentales) actualizada. La tabla conserva el diagnóstico original como referencia:
+
+| ID | Deuda | Impacto | Evidencia |
+|----|-------|---------|-----------|
+| A1 | Subida: `await file.read()` carga todo el cuerpo antes de comprobar tamaño; límite y sufijos hardcodeados | pico de memoria/OOM local; NO HARDCODE | `backend/main.py:2475-2479`, `:2444-2446` |
+| A2 | `_restart_engine` y `_ace_step_active` usan `http://127.0.0.1:8001` fijo en vez de `acestep.base_url`; `except: pass` oculta el motivo | reinicio/CPU-check contra el endpoint equivocado si se configura otro host | `backend/music_service.py:199-231`, `backend/separator_service.py:47` |
+| A3 | `/music/audio/{name}` sirve cualquier fichero de `outputs/`, incluidas las fichas `.ficha.json` | fuga local de prompt/letra/semilla por una ruta de audio | `backend/main.py:2398-2405`, `:501-506`, `:583-584` |
+| A4 | `_render_remix_dsp` fija 44100 Hz e ignora `remix.sample_rate` (48000) usando `AudioSegment._spawn` (API privada) | remuestreo extra y dependencia de API privada | `backend/main.py:2751-2762`, `backend/config.py:244` |
+| A5 | `_dsp_write_locks` crea un lock por nombre y nunca lo elimina | fuga lenta en sesiones largas | `backend/main.py:96-106` |
+| A6 | CORS con `allow_credentials=True` + métodos/cabeceras comodín | credenciales combinadas con comodines si se amplía el origen | `backend/main.py:275-281`, `backend/config.py:447-449` |
+| A7 | ESLint no revisa `main.cjs`/`preload.cjs` (la config apunta a `main.js`); `console-message` usa la firma antigua y `unhandledrejection` no es evento de `webContents` | `npm run lint` verde sin analizar Electron; diagnóstico muerto | `frontend/eslint.config.js:12`, `frontend/main.cjs:238-253` |
+| A8 | `write_lyrics` devuelve siempre `source="modelo"` aunque el texto se descarte | procedencia engañosa en la UI | `backend/main.py:3025-3040` |
+| A9 | `prompt_style` carga el catálogo al importar; `genre_glossary` lee el vocabulario sin capturar `OSError` | un JSON ausente tumba la API; 500 en el glosario | `backend/prompt_style.py:19`, `backend/genre_glossary.py:52` |
+| A10 | `backend/requirements.txt` sin versiones (solo numpy acotado) | instalaciones reproducibles solo por suerte | `backend/requirements.txt` |
+| A11 | Sin script `npm test`; `node --test src` falla aunque `node --test "src/**/*.test.js"` funciona | comando de tests ambiguo | `frontend/package.json` |
+| A12 | Documentación de estado desactualizada: dice 466 backend/77 frontend; la suite real es 572 y el frontend 116 | tester/reviewer no pueden fiarse de las cifras | `AGENTS.md`, `README.md`, `knowledge.md` |
+
+
 ## Cerradas (siguen en la bitácora, ya no son deuda)
 
 | ID | Qué era | Cierre |
@@ -85,7 +103,7 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 | T10 | Criba B8 de duración estéreo | **Cerrada 2026-11-13**: `screen_continuation_chunk` mide `(fin - inicio) / rate` una sola vez (`backend/remix_project.py`, antes de la región); regresiones mono/estéreo reales en `test_pending_audio_contracts` (`ContinuationFrameDurationTest`). La ruta sigue fuera de R19 |
 | T11 | Aviso de letras que prometía verso/estribillo/puente | **Cerrada 2026-11-14**: el texto engañoso vivía en una rama inalcanzable del endpoint `music_write_lyrics` (las frases del usuario ya retornan antes); se elimina esa rama y queda un único aviso honesto. Regresión nueva `test_the_lyrics_endpoint_never_promises_verse_chorus_or_bridge` que recorre el código fuente del endpoint; focal `test_pending_audio_contracts` 8/8 OK |
 | T12 | Monitor global de Electron en el lanzador | **Cerrada 2026-11-13**: `scripts/open_musicia.ps1` espera solo al PID de Electron que lanzó y a sus hijos directos (líneas 58-67); no hay `Get-Process electron` global y una app ajena no impide el SALIR |
-| T1 | Mezclador decorativo en pantalla | La pestaña MEZCLA es `MixLab` (ffmpeg). `Mixer.jsx` no se monta. Historia [C1] cerrada por [F1] |
+| T1 | Mezclador decorativo en pantalla | **Cerrada 2026-12-06**: la pestaña MEZCLA es `MixLab` (ffmpeg) y `Mixer.jsx`, que no se montaba ni importaba, se eliminó. Historia [C1] cerrada por [F1] |
 | T7 | Fail-fast: si el motor no responde, no colgar la petición | Existe en `POST /music/generate` y `/audio/remix/ai` (503 con mensaje). Citada en código pero nunca anotada aquí: se registra el 2026-10-05 |
 | T8 | Pérdida del listener tras trabajo largo (WinError 64 Proactor) | **VERIF. 2026-10-22: no se reprodujo.** El `accept` único fallido registró `Accept failed on a socket` y el bucle (proactor_events.py:838-848) capturó/logueó/según el código la excepción; el listener siguió respondiendo (149/162 `200 OK` posteriores; job enviada a 00:53:27.584; `api4.err.log` = único evento). No se reparó: no había fallo de listener. Se aplica BCD: se anota en `messages.md` como riesgo de concurrencia de sockets, no como bug. |
 | A3 | «Falta la UI de la canción con voz» | Hecha y verificada: selector, letra, `vocal_language`. El usuario confirmó el 2026-10-02 que funciona |
@@ -115,7 +133,7 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 | W1 | VRAM: pico medido 6.9 GB de 8 GB con turbo; remix sft con guidance 9.0 y 50 pasos: pico 6 607 MB (mínimo 1 418 MB libres, `logs/vram-sft-remix.log` 2026-10-05) y una medición anterior de 7 914 MB (`logs/vram-sft2.log`) | medir con nvidia-smi antes de alargar pistas o subir el batch |
 | W2 | Motor y API son procesos aparte | Con la ventana abierta, `scripts/ensure_local.ps1` arranca el proceso que falte. No mata uno que ya responde. SALIR escribe `logs/stop.flag` y los para. La siguiente apertura borra esa marca y los arranca. Un `/health` que no contesta no pinta APAGADO |
 | W3 | La primera ejecución de ACE-Step descarga ~10 GB. demucs, ~80 MB la primera separación | declarado en el lanzador y en esta bitácora |
-| W4 | Umbrales de cuadre (`-14 LUFS`, confianza 0.12, ratio 0.8–1.25) viven en `mixer_service.py`, no en `config.py` | no duplicarlos; cambiarlos solo si el usuario lo pide |
+| W4 | Umbrales de mezcla (`-14 LUFS`, pico `-1 dBTP`, confianza 0.12, ratio 0.8–1.25) | **Corregido 2026-12-06**: viven en `config.py` (`MixerSettings`) y `mixer_service.py` solo los lee al importar. Cambiarlos exige reiniciar la API; no duplicarlos en código |
 | W5 | **Otros programas en la GPU**: el 2026-10-08 hubo VRAM ocupada por otro programa y timeout (`memory.md` LXXXIV); ese PID/consumo histórico no describe el estado actual | medir con `nvidia-smi` antes de una prueba larga y comunicar restricciones; no cerrar aplicaciones ajenas sin autorización. Un health 200 no acredita que la inferencia haya acabado |
 
 ## Propuesta de mejoras
@@ -124,7 +142,7 @@ El detalle histórico está en `spec/05-MEJORAS.md`; no representa el estado act
 la locución y aplicar las mejoras sustanciales. Eso está en código (entrada XVI
 de `memory.md`): cover/repaint, mesa con HACER, separación en segundo plano,
 las dos listas en mezcla, ficha y pestañas que no se desmontan.
-No se ha instalado ni medido `acestep-v15-base`; no forma parte de la fase autorizada. Cola en disco y PARAR están implementados, con el e2e completo de cancelación todavía abierto en CI. La antigua propuesta de ondas de 28 px no es requisito de este cierre. Repaint ya probado en GPU
+No se ha medido `acestep-v15-base` en la fase autorizada de este documento; se descargó y probó después (memory 2026-11-20) y es opción en la UI, pero R9/R10 no lo autorizan como sustituto de los checkpoints citados. Cola en disco y PARAR están implementados, con el e2e completo de cancelación todavía abierto en CI. La antigua propuesta de ondas de 28 px no es requisito de este cierre. Repaint ya probado en GPU
 (`prueba-auditoria-tramo.mp3`, 2026-10-05) y remixes/ covers reales generados
 (jobs `93ef9310`, `7d4c5de7`, A/B/C/D/E/F de estilo); el oído del usuario
 decide la obediencia fina (guidance sft actual: 9.0).

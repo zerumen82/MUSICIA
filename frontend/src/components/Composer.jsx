@@ -96,8 +96,10 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
   const [bpm, setBpm] = useState(null);
   const [key, setKey] = useState('');
   const [timeSig, setTimeSig] = useState('');
+  const [model, setModel] = useState('acestep-v15-sft');
   const [duration, setDuration] = useState(UI.defaultDuration);
   const [seed, setSeed] = useState('42'); // 42 = semilla fija por defecto (reproducible)
+  const [guidance, setGuidance] = useState(''); // vacío = el del modelo
   const [songName, setSongName] = useState(''); // nombre del MP3; vacío = pista-sin-nombre
   const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
@@ -113,6 +115,9 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
   const durationTouched = useRef(false);
 
   const maxDuration = config?.max_duration_seconds ?? UI.maxDurationFallback;
+  // Guidance efectivo si no lo fijas: depende del modelo (SFT 9, base 7,
+  // turbo 1). Sale de la configuración; el 7 solo existe hasta que carga.
+  const autoGuidance = Number(config?.guidance_by_model?.[model] ?? config?.guidance_scale ?? 7);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -285,9 +290,11 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
       bpm: bpm ?? null,
       key_scale: key || null,
       time_signature: timeSig || null,
+      model: model || null,
       // vocal_language via explícito: antes viajaba siempre "en" (bug A3).
       language: conVoz ? vocalLang : null,
       seed: seedValue,
+      guidance_scale: guidance.trim() === '' ? null : Number(guidance),
       // Nombre elegido por el usuario; vacío = "pista-sin-nombre" numerado.
       output_name: (nameOverride ?? songName).trim() ? (nameOverride ?? songName).trim() : null,
     };
@@ -472,6 +479,13 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
           <SelectBox label="COMPÁS" placeholder="AUTO"
             options={TIME_SIGNATURES.filter((t) => t.id).map(({ id, tag }) => ({ id, label: tag }))}
             value={timeSig} onChange={setTimeSig} />
+          <SelectBox label="MODELO" placeholder="SFT"
+            options={[
+              { id: 'acestep-v15-turbo', label: 'TURBO', title: 'Rápido e improvisa: obedece menos el prompt.' },
+              { id: 'acestep-v15-sft', label: 'SFT', title: 'Calidad alta: obedece el prompt.' },
+              { id: 'acestep-v15-base', label: 'BASE', title: 'Diversidad alta: improvisa más aunque le pidas algo concreto.' },
+            ]}
+            value={model} onChange={setModel} />
         </div>
 
         {/* Prompt libre + duración + seed */}
@@ -485,6 +499,22 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
           />
           <div className="pl-5"><PromptGuide /></div>
           <PromptTools prompt={prompt} setPrompt={setPrompt} prepared={prepared} disabled={busy} />
+          {prepared.ready && finalPrompt && (
+            <div className="pl-5 flex flex-col gap-1" data-effective-prompt>
+              <span className="label">LO QUE RECIBE EL MOTOR</span>
+              <p className="mono text-[11px] leading-snug text-[var(--muted)] whitespace-pre-wrap break-words">{finalPrompt}</p>
+              {(prepared.result?.applied_descriptions ?? []).length > 0 && (
+                <span className="mono text-[11px] text-[var(--faint)]">
+                  Añadido del catálogo: {prepared.result.applied_descriptions.map((item) => item.label).join(', ')} (su descripción completa puede diluir tu intención; quita el estilo principal si no la quieres).
+                </span>
+              )}
+              {prompt.trim() && finalPrompt.trim() !== prompt.trim() && (
+                <span className="mono text-[11px] text-[var(--faint)]">
+                  Tu texto se conserva; el motor recibe además el estilo y los matices que añadas arriba.
+                </span>
+              )}
+            </div>
+          )}
           {prepared.ready && <EffectivePreview request={generationRequest(finalPrompt, seed.trim() === '' ? null : Number(seed))} loadPreview={api.generationPreview} title="VER LO QUE SE ENVÍA" />}
           {mode === 'voice' && (
             <div className="flex flex-col gap-3 border border-[var(--line)] p-5">
@@ -501,7 +531,7 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
                   onChange={(v) => setVocal({ ...vocal, emotion: v })} />
                 <SelectBox label="IDIOMA" options={VOCAL_LANGUAGES} value={vocalLang}
                   onChange={setVocalLang} />
-                <button onClick={resetVocal} className="btn btn-ghost h-8 px-2.5"
+                <button onClick={resetVocal} className="btn btn-ghost btn-sm px-2.5"
                   title="Quitar todas las elecciones de voz">
                   <RotateCcw size={12} />
                 </button>
@@ -511,12 +541,12 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <span className="label">LETRA</span>
                   <button onClick={() => setLyrics(structureLyric(lyrics))} disabled={!lyrics.trim() || hasLyricStructure(lyrics)}
-                    className="btn btn-ghost h-8 px-3" title="Añadir [Intro], [Verse], [Chorus] y [Outro] a tu letra">
+                    className="btn btn-ghost btn-sm px-3" title="Añadir [Intro], [Verse], [Chorus] y [Outro] a tu letra">
                     ESTRUCTURAR LETRA
                   </button>
                   <button onClick={autoWriteLyrics} disabled={writingLyrics || !prepared.ready}
                     title="Construye la canción a partir de las frases que hayas escrito; el motor intenta ampliarlas"
-                    className="btn btn-ghost h-8 px-3">
+                    className="btn btn-ghost btn-sm px-3">
                     {writingLyrics ? <><Loader2 size={12} className="animate-spin" /> ESPERANDO AL MODELO (hasta 11 min)…</>
                       : <><Feather size={12} /> ESCRIBIRLA POR MÍ</>}
                   </button>
@@ -529,7 +559,7 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
                   className="bg-transparent outline-none resize-none text-[15px] leading-relaxed text-zinc-100 placeholder:text-[var(--faint)] min-h-[96px] font-medium border-l-2 border-[var(--acc-line)] pl-5 py-1.5"
                 />
 
-                {lyricsWarning && <p className="mono text-[10px] text-[var(--warn)]">{lyricsWarning}</p>}
+                {lyricsWarning && <p className="mono text-[11px] text-[var(--warn)]">{lyricsWarning}</p>}
               </div>
             </div>
           )}
@@ -557,12 +587,28 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
                 <Dices size={16} />
               </button>
             </div>
-            <button onClick={generate} disabled={!canGenerate} className="btn btn-signal px-9 h-12 shrink-0 text-[14px]">
+            <div className="flex items-center gap-3 shrink-0 min-w-[200px]">
+              <span className="label shrink-0" title="Más = más obediencia al prompt">GUIDANCE</span>
+              <input type="range" min={0} max={30} step={0.5}
+                value={guidance === '' ? autoGuidance : Number(guidance)}
+                onChange={(e) => setGuidance(e.target.value)}
+                className="flex-1 min-w-0" aria-label="Guidance scale" />
+              <span className="num min-w-[2.5rem] text-right text-[13px]">
+                {guidance === '' ? `auto · ${autoGuidance}` : Number(guidance).toFixed(1)}
+              </span>
+              <span className="mono text-[11px] text-[var(--faint)] shrink-0">más = más obediencia al prompt</span>
+            </div>
+            {guidance !== '' && Number(guidance) === 0 && (
+              <p role="status" className="mono text-[11px] text-[var(--faint)]">
+                Guidance 0 desactiva el CFG: con SFT el modelo deja de seguir el prompt y se guía solo por la semilla.
+              </p>
+            )}
+            <button onClick={generate} disabled={!canGenerate} className="btn btn-signal px-9 btn-lg shrink-0 text-[14px]">
               {busy ? <><Loader2 size={14} className="animate-spin" /> CREANDO…</>
                 : <><Play size={13} fill="currentColor" /> GENERAR</>}
             </button>
             <button onClick={generateVariations} disabled={!canGenerate} title="Misma idea, dos semillas. La segunda empieza cuando termina la primera."
-              className="btn btn-ghost px-4 h-10 shrink-0">
+              className="btn btn-ghost px-4 btn-md shrink-0">
               <Layers size={13} /> VARIAR
             </button>
           </div>
@@ -586,13 +632,13 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
               {busy && (
                 <div className="steps shrink-0 ml-auto">
                   {[0, 1, 2].map((i) => <span key={i} className={`step ${stepIdx >= i ? 'done' : ''}`} />)}
-                  <span className="mono text-[9px] text-[var(--faint)] ml-2">COLA→SÍNTESIS→RENDER</span>
+                  <span className="mono text-[11px] text-[var(--faint)] ml-2">COLA→SÍNTESIS→RENDER</span>
                 </div>
               )}
               {busy && job?.job_id && (
                 <button type="button" onClick={() => void stopGeneration()} disabled={cancelling}
                   title="Para esta generación. Si el motor estaba trabajando se reinicia (recargar el modelo tarda minutos)."
-                  className="mono text-[9px] px-1.5 py-0.5 shrink-0 border border-[var(--line)] text-[var(--faint)] hover:!border-[rgba(255,92,92,0.5)] hover:!text-red-300">
+                  className="mono text-[11px] px-1.5 py-0.5 shrink-0 border border-[var(--line)] text-[var(--faint)] hover:!border-[rgba(255,92,92,0.5)] hover:!text-red-300">
                   {cancelling ? 'PARANDO…' : 'PARAR'}
                 </button>
               )}
@@ -610,11 +656,11 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
                     <span className="num ml-3">{Math.round(job.progress_ratio * 100)}%</span>
                   )}
                 </p>
-                <p className="mono text-[10px] text-[var(--faint)] leading-relaxed">
+                <p className="mono text-[11px] text-[var(--faint)] leading-relaxed">
                   Normalmente tarda 1-3 min con el modelo cargado (la primera vez, 5-6 min: descarga y carga del modelo).
                 </p>
                 {job?.events?.length > 0 && (
-                  <div className="mono text-[9.5px] text-[var(--faint)] leading-relaxed">
+                  <div className="mono text-[11px] text-[var(--faint)] leading-relaxed">
                     {job.events.slice(-3).map((ev, i, arr) => (
                       <p key={`${ev.t}-${i}`} className={i === arr.length - 1 ? 'text-[var(--muted)]' : ''}>
                         +{Math.floor(ev.t / 60)}:{String(Math.round(ev.t % 60)).padStart(2, '0')} · {ev.text}

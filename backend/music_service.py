@@ -195,8 +195,7 @@ class MusicService:
 
     # -- reinicio automático del motor --------------------------------------
 
-    @staticmethod
-    def _restart_engine() -> None:
+    def _restart_engine(self) -> None:
         """Pide a ensure_local.ps1 recuperar el motor y espera a /health.
 
         El script arranca un motor ausente y conserva uno presente aunque
@@ -214,19 +213,24 @@ class MusicService:
             stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
         )
         logger.warning("Motor reiniciado automáticamente (ensure_local.ps1 lanzado en segundo plano)")
+        # El endpoint sale de la configuración: si el motor vive en otro
+        # host/puerto, el reinicio espera al correcto.
+        health_url = self.engine.endpoint(self.engine.health_path)
         # Esperar a que el motor vuelva a escuchar en /health.
         for _intento in range(12):
             try:
                 resultado = _subprocess.run(
                     ["powershell.exe", "-NoProfile", "-Command",
-                     "Invoke-WebRequest -Uri 'http://127.0.0.1:8001/health' -TimeoutSec 3 -UseBasicParsing | Out-Null"],
+                     f"Invoke-WebRequest -Uri '{health_url}' -TimeoutSec 3 -UseBasicParsing | Out-Null"],
                     capture_output=True, text=True, timeout=5,
                 )
                 if resultado.returncode == 0:
                     logger.warning("Motor ACE-Step reiniciado y responde en /health")
                     return
-            except Exception:
-                pass
+                logger.warning(f"El motor aún no responde ({_intento + 1}/12): {health_url}")
+            except (OSError, _subprocess.SubprocessError) as exc:
+                # El motivo real se registra; antes se tragaba con `pass`.
+                logger.warning(f"No se pudo comprobar el motor ({exc!r}); se reintenta")
             _time.sleep(5)
         logger.warning("Motor ACE-Step no confirmó /health tras 60 s de reinicio")
 

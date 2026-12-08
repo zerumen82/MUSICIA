@@ -9,7 +9,7 @@ const TEXT = {
   measurement: 'Solo se mide el BOMBO. Caja, charles y platillo son intención declarada, no medida.',
   keyboard: 'Flechas para recorrer las celdas; Espacio o Intro para marcar un golpe.',
 };
-const cell = 'h-8 w-8 shrink-0 border border-[var(--line)] text-[10px] leading-none p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--acc)]';
+const cell = 'h-8 w-8 shrink-0 border border-[var(--line)] text-[11px] leading-none p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--acc)]';
 const cellOn = 'bg-[var(--acc)] text-black border-[var(--acc)] shadow-[0_0_8px_var(--acc)]';
 
 /** Wide optional editor. Its server-declared grid never invents a resolution. */
@@ -48,19 +48,19 @@ export default function SequencePattern({ pattern, onChange, capabilities, disab
   return <div className="flex flex-col gap-3 min-w-0" data-sequence-pattern>
     <div className="flex items-center gap-2 flex-wrap">
       <span className="label">{TEXT.title}{configured ? ' · ' + steps + ' PASOS' : ''}</span>
-      <span className="mono text-[10px] text-[var(--faint)]">{patternSummary(rows)}</span>
-      <button type="button" className="btn btn-ghost h-8 px-3" disabled={disabled || !configured || !hits}
+      <span className="mono text-[11px] text-[var(--faint)]">{patternSummary(rows)}</span>
+      <button type="button" className="btn btn-ghost btn-sm px-3" disabled={disabled || !configured || !hits}
         onClick={() => onChange(emptyPattern(instruments, steps))} data-pattern-clear>{TEXT.clear}</button>
     </div>
     {!configured && <p role="status" className="text-[12px] text-[var(--muted)]">{TEXT.missing}</p>}
     {configured && <div className="max-w-full overflow-x-auto pb-2" role="group" aria-label="Instrumentos y golpes del patrón">
       <div className="flex gap-1 min-w-max mb-1" aria-hidden="true">
         <span className="w-20 shrink-0" />
-        {Array.from({ length: steps }, (_, index) => <span key={index} className="w-8 text-center mono text-[10px] text-[var(--muted)]">{index + 1}</span>)}
+        {Array.from({ length: steps }, (_, index) => <span key={index} className="w-8 text-center mono text-[11px] text-[var(--muted)]">{index + 1}</span>)}
       </div>
       <div className="flex flex-col gap-2 min-w-max">
         {instruments.map((instrument, rowIndex) => <div key={instrument} className="flex items-center gap-1" data-pattern-row={instrument}>
-          <span className="mono text-[10px] text-[var(--faint)] w-20 shrink-0">{label(instrument)}</span>
+          <span className="mono text-[11px] text-[var(--faint)] w-20 shrink-0">{label(instrument)}</span>
           {Array.from({ length: steps }, (_, index) => {
             const on = Boolean(rows[instrument]?.[index]);
             return <button key={index} type="button" aria-pressed={on}
@@ -81,7 +81,7 @@ export default function SequencePattern({ pattern, onChange, capabilities, disab
     <p className="text-[12px] text-[var(--muted)]">{TEXT.rhythm} {TEXT.conflict}</p>
     <p className="text-[12px] text-[var(--muted)]">{TEXT.measurement}</p>
     {checkLabel && <p className="text-[12px]" data-pattern-check>{checkLabel}</p>}
-    {check?.measured && check.measurement_stage === 'final_output' && <p className="mono text-[10px] text-[var(--muted)]">Medido sobre el audio final.</p>}
+    {check?.measured && check.measurement_stage === 'final_output' && <p className="mono text-[11px] text-[var(--muted)]">Medido sobre el audio final.</p>}
     {check?.measured && (check.extra_onsets_s ?? []).length > 0 && <p className="text-[12px] text-[var(--muted)]">Ataques detectados fuera de las marcas de bombo: {check.extra_onsets_s.length}.</p>}
     {missingByBar.size > 0 && <details>
       <summary className="label cursor-pointer">VER GOLPES DE BOMBO QUE FALTARON</summary>

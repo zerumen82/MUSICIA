@@ -26,10 +26,12 @@ import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
+from weakref import WeakValueDictionary
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,21 +39,27 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
+from pydub.exceptions import CouldntDecodeError
 
 from config import BACKEND_DIR, PROJECT_ROOT, get_settings
 from engine_lifecycle import EngineLifecycle, EngineLifecycleMiddleware
 from process_logs import collect_process_logs
-from audio_analysis import analyze_audio, detect_groove
+from audio_analysis import analyze_audio, detect_beat, detect_groove, detect_key, key_relation
 from audio_service import (
     MAX_GAIN_DB as PROC_MAX_GAIN_DB,
     MAX_FADE_MS as PROC_MAX_FADE_MS,
+    MAX_PITCH_SEMITONES as PROC_MAX_PITCH,
+    MAX_TEMPO as PROC_MAX_TEMPO,
     MIN_GAIN_DB as PROC_MIN_GAIN_DB,
+    MIN_TEMPO as PROC_MIN_TEMPO,
     process_audio,
 )
 from mixer_service import (
-    MIN_GROOVE_CONFIDENCE, TARGET_LUFS, MixerService, bars_duration_seconds, crossfade,
-    first_beat_seconds, force_tempo, make_loop, measure_loudness, normalize_track,
-    plan_alignment, plan_vocal_arrangement,
+    MAX_TEMPO_RATIO, MIN_GROOVE_CONFIDENCE, MIN_TEMPO_RATIO, TARGET_LUFS, MixerService,
+    bars_duration_seconds, crossfade, first_beat_seconds, force_tempo, make_loop,
+    measure_loudness, nearest_octave_bpm, normalize_track, octave_relation, pitch_shift,
+    plan_alignment,
+    plan_vocal_arrangement,
 )
 from separator_service import SeparatorService
 from separator_service import free_vram_mb
@@ -67,6 +75,7 @@ from prompt_enhancer import (
     enhance_prompt,
 )
 from prompt_style import analyze_prompt, known_exclusion_spans, style_caption
+from prompt_style import MIN_LENGTH as PROMPT_MIN_LENGTH
 from style_translator import style_for_engine, translate_style_details
 from genre_glossary import (
     VOCAB_PATH,
@@ -81,7 +90,12 @@ from music_service import (
     engine_is_converting,
     lyrics_are_song,
 )
-from remix_project import RemixProjectRuntime
+from remix_project import (
+    RemixProjectRuntime,
+    remix_cover_strength_for,
+    replacement_request_seed,
+)
+from remix_sequence import step_caption
 from source_understanding import active_analysis, register_source_understanding
 
 settings = get_settings()
@@ -92,7 +106,8 @@ settings = get_settings()
 # El candado por stem de salida serializa solo las peticiones que comparten el
 # nombre: salidas y fichas distintas, sin pisar material existente y sin dejar
 # reservas definitivas tras errores (no se crea fichero hasta el DSP real).
-_dsp_write_locks: dict[str, asyncio.Lock] = {}
+# WeakValueDictionary: el candado vive mientras alguien lo usa; sin fugas.
+_dsp_write_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _dsp_write_locks_guard = asyncio.Lock()
 
 
@@ -274,9 +289,11 @@ app.add_middleware(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Sin cookies ni autenticación no hay nada que credencializar; con
+    # credenciales, un origen ampliado en config abriría demasiado.
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
 )
 
 
@@ -353,7 +370,7 @@ class AiRemixRequest(BaseModel):
     """
 
     file_name: str
-    prompt: str = Field(min_length=3, description="Estilo nuevo del reestilo")
+    prompt: str = Field(min_length=PROMPT_MIN_LENGTH, description="Estilo nuevo del reestilo")
     bpm: float | None = None
     seed: int | None = Field(default=None, ge=0)
     output_name: str | None = None
@@ -364,14 +381,25 @@ class AiRemixRequest(BaseModel):
     cover_strength: float | None = Field(
         default=None, ge=0, le=1, description="Fuerza manual del cover (0-1); vacío = configuración"
     )
+    guidance_scale: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, description="Guidance manual; vacío = el del modelo"
+    )
+    pattern: dict[str, list[bool]] | None = Field(
+        default=None, description="Patrón de batería opcional; inyecta ritmo en la base instrumental"
+    )
     mode: Literal["reestilar", "voz"] = Field(
         default="reestilar",
         description="reestilar = el motor oye tu pista y la reviste (la voz cambia); voz = tu voz se conserva y la música es nueva",
     )
+    base_mode: Literal["prompt", "cover"] | None = Field(
+        default=None,
+        description=("En modo voz: prompt = base text2music solo desde el texto; "
+                     "cover = reestiliza el instrumental separado. Vacío = configuración"),
+    )
 
 
 class MusicGenRequest(BaseModel):
-    prompt: str = Field(min_length=1, description="Descripción del estilo musical")
+    prompt: str = Field(min_length=PROMPT_MIN_LENGTH, description="Descripción del estilo musical")
     lyrics: str | None = Field(default=None, description="Letra; obligatoria si no es instrumental")
     instrumental: bool | None = None
     output_name: str | None = Field(default=None, description="Nombre de la canción que elige el usuario")
@@ -577,6 +605,27 @@ def _ficha_path(audio_path: Path) -> Path:
     return audio_path.with_suffix(".ficha.json")
 
 
+def _tempo_octave_fields(asked_bpm, measured_bpm, tolerance_bpm):
+    """Equivalencia de octava que se guarda en la ficha: (normalizado, factor).
+
+    Devuelve (None, None) si no hay ambos BPM, si el medido ya coincide, o si
+    su octava más cercana no cumple el pedido dentro de la tolerancia. No
+    convierte relaciones arbitrarias.
+    """
+    if asked_bpm is None or measured_bpm is None:
+        return None, None
+    try:
+        asked = float(asked_bpm)
+        measured = float(measured_bpm)
+        tolerance = float(tolerance_bpm)
+        normalized = nearest_octave_bpm(measured, asked)
+    except (TypeError, ValueError):
+        return None, None
+    if abs(normalized - asked) > tolerance or abs(normalized - measured) <= 1e-9:
+        return None, None
+    return round(normalized, 2), ("double" if normalized > measured else "half")
+
+
 def _write_ficha(audio_path: Path, job: dict[str, Any], measured: dict[str, Any] | None = None) -> None:
     """Datos de la pista al lado del MP3. Sin esto, un remix posterior va a ciegas.
 
@@ -604,6 +653,12 @@ def _write_ficha(audio_path: Path, job: dict[str, Any], measured: dict[str, Any]
     if measured:
         ficha["bpm_measured"] = measured.get("bpm_measured")
         ficha["bpm_confidence"] = measured.get("bpm_confidence")
+        normalized, octave = _tempo_octave_fields(
+            job.get("bpm"), measured.get("bpm_measured"),
+            settings.remix.tempo_verify_tolerance_bpm)
+        if octave:
+            ficha["bpm_normalized"] = normalized
+            ficha["octave"] = octave
     if job.get("peak_gain_db") is not None:
         ficha["peak_gain_db"] = job.get("peak_gain_db")
     if job.get("target_true_peak_dbtp") is not None:
@@ -690,8 +745,10 @@ def _measure_bpm(path: Path) -> dict[str, Any] | None:
     """
     try:
         groove = detect_groove(path)
-    except Exception as exc:  # noqa: BLE001 - la medición es opcional por diseño
-        logger.warning(f"Sin BPM medido por groove para {path.name}: {exc}")
+    except (ValueError, OSError, RuntimeError, CouldntDecodeError) as exc:
+        # La medición es opcional por diseño, pero se registra el error real
+        # con su traza: un fallo de disco o codec no debe parecer «sin BPM».
+        logger.warning(f"Sin BPM medido por groove para {path.name}: {exc!r}", exc_info=True)
         try:
             analysis = analyze_audio(path)
             bpm = analysis.get("bpm")
@@ -702,8 +759,8 @@ def _measure_bpm(path: Path) -> dict[str, Any] | None:
                     "beat_clock_bpm": round(float(bpm), 2),
                     "beat_clock_origin": "analysis_fallback",
                 }
-        except Exception as fallback_exc:  # noqa: BLE001
-            logger.warning(f"Sin BPM por análisis para {path.name}: {fallback_exc}")
+        except (ValueError, OSError, RuntimeError, CouldntDecodeError) as fallback_exc:
+            logger.warning(f"Sin BPM por análisis para {path.name}: {fallback_exc!r}")
         return None
     return {
         "bpm_measured": round(float(groove["bpm"]), 2),
@@ -751,6 +808,10 @@ async def _finalize_generation(job_id: str) -> None:
         return
     job["compute_active"] = True
     started = time.monotonic()
+    # Ficheros que crea ESTE trabajo. Si termina en fallo o cancelado se
+    # retiran: nunca se publica un MP3 truncado ni se ocupa un nombre para
+    # siempre (la reserva de nombre no crea fichero hasta la descarga real).
+    created: list[Path] = []
     # No se vacían los eventos: el alta ya dejó los suyos (p. ej. el aviso
     # de «Caption compuesto»). log_event recorta a 30, no crece sin límite.
 
@@ -809,9 +870,17 @@ async def _finalize_generation(job_id: str) -> None:
             _throw_if_cancelled(job)
             if index == 0:
                 output_path = _resolve_output(job["output_name"])
+                if output_path.exists():
+                    # Otro flujo (DSP, separación, remix) creó ese nombre
+                    # mientras el motor generaba. Se numera; nunca se pisa.
+                    output_path = _unique_output_path(output_path.stem, output_path.suffix or ".mp3")
+                    job["output_name"] = output_path.name
             else:
                 variant_stem = f"{Path(job['output_name']).stem}-v{index + 1}"
                 output_path = _unique_output_path(_safe_name(variant_stem, DEFAULT_STEM), ".mp3")
+            # Se anota ANTES de descargar: una descarga a medias también se limpia.
+            if not output_path.exists():
+                created.append(output_path)
             await music.download(track.file, output_path)
             _throw_if_cancelled(job)
             if index == 0:
@@ -881,6 +950,10 @@ async def _finalize_generation(job_id: str) -> None:
             log_event(f"Fallo: {exc}")
             logger.error(f"Generación {job_id} falló: {exc}")
     finally:
+        if job.get("status") != "succeeded":
+            for path in created:
+                path.unlink(missing_ok=True)
+                _ficha_path(path).unlink(missing_ok=True)
         job.update(compute_active=False, engine_active=False)
         _save_history()
 
@@ -1038,33 +1111,6 @@ async def mix_audio(request: MixRequest) -> dict[str, Any]:
                 "No se aplicó cuadre: el tempo no era fiable o el ajuste era excesivo."
             ),
         }
-
-
-# El cover del motor oye el audio de origen: a fuerza alta la melodía se
-# queda, a fuerza baja manda el caption. Estas palabras del prompt eligen
-# la fuerza (config, nunca mágicas): "sin melodías" pide soltar el tema,
-# "como la original" pide agarrarlo.
-_NO_MELODY_WORDS = ("sin melod", "no melody", "without melody", "solo bater", "solo ritmo", "solo percusi")
-_LIKE_ORIGINAL_WORDS = ("como la original", "como el original", "similar a la original",
-                         "similares a la original", "similares a las originales",
-                         "misma melod", "mismas melod", "igual que la original",
-                         "igual al original", "fiel a la original", "fiel al original",
-                         "like the original")
-
-
-def remix_cover_strength_for(prompt: str) -> tuple[float, str | None]:
-    """Fuerza del cover del remix-IA según lo que pide el prompt.
-
-    Devuelve (fuerza, aviso): "sin melodías" suelta el tema (fuerza baja),
-    "como la original" lo agarra (fuerza alta; el cover nativo sí puede
-    cumplirlo porque oye el tema). La rama que llama decide qué hace.
-    """
-    text = (prompt or "").lower()
-    if any(w in text for w in _NO_MELODY_WORDS):
-        return settings.generation.remix_cover_strength_no_melody, None
-    if any(w in text for w in _LIKE_ORIGINAL_WORDS):
-        return settings.generation.remix_cover_strength_like_original, "like-original"
-    return settings.generation.remix_cover_strength, None
 
 
 def _mix_alignment(
@@ -1301,39 +1347,90 @@ async def audio_crossfade(request: CrossfadeRequest) -> dict[str, Any]:
 remix_jobs: dict[str, dict[str, Any]] = {}
 
 
-def _prepare_ai_generation(request: AiRemixRequest, source: Path, groove: dict) -> GenerationRequest:
+def _vocal_base_mode(request: AiRemixRequest) -> str:
+    """Base del modo voz: solo texto ("prompt") o cover ("cover").
+
+    Vacío = configuración. Un valor desconocido no se convierte en otro modo:
+    se rechaza para que el preview y la ejecución nunca hagan cosas distintas.
+    """
+    mode = request.base_mode or settings.generation.vocal_base_mode
+    if mode not in {"prompt", "cover"}:
+        raise MusicEngineError(f"Modo de base desconocido: {mode}")
+    return mode
+
+
+def _prepare_ai_generation(
+    request: AiRemixRequest,
+    source: Path,
+    groove: dict,
+    key_info: dict | None = None,
+    cover_source: Path | None = None,
+) -> GenerationRequest:
     """Preparación compartida por preview, admisión y ejecución legacy."""
     if request.seed is not None:
         limits = settings.remix.parameters["seed"]
         if not limits["min"] <= request.seed <= limits["max"]:
             raise MusicEngineError(f"seed debe estar entre {limits['min']} y {limits['max']}")
+    caption = style_for_engine(request.prompt, settings)
+    if request.pattern:
+        # El patrón de batería viaja delante del estilo, en inglés, igual que
+        # en la secuencia: el motor recibe la rejilla como texto (R20.F).
+        caption = step_caption(caption, request.pattern, config=settings.remix,
+                               beats_per_bar=settings.mixer.beats_per_bar)
     if request.mode == "voz":
         measured_bpm = float(groove.get("bpm") or 0)
         base_bpm = int(round(request.bpm)) if request.bpm else (int(round(measured_bpm)) or None)
         source_s = float(groove.get("duration_seconds") or 0)
         duration = request.duration_seconds if request.duration_seconds is not None else min(
             source_s or settings.generation.duration_seconds, settings.generation.max_duration_seconds)
-        return GenerationRequest(prompt=style_for_engine(request.prompt, settings),
-                                 constraint_prompt=style_caption(request.prompt), instrumental=True,
-                                 duration_seconds=duration, bpm=base_bpm,
-                                 model=settings.generation.remix_model, external_voice=True, seed=request.seed)
-    return GenerationRequest(prompt=style_for_engine(request.prompt, settings),
+        # La tonalidad solo viaja cuando la estimación es fiable.
+        key_scale = (key_info or {}).get("key") if (key_info or {}).get("confident") else None
+        base_mode = _vocal_base_mode(request)
+        if base_mode == "prompt":
+            # Decisión 2026-12-07: el prompt manda. La base se genera desde
+            # cero (text2music) con BPM y tonalidad medidos; después la voz se
+            # cuadra/transpone contra lo que la base haya medido de verdad.
+            return GenerationRequest(prompt=caption,
+                                     constraint_prompt=style_caption(request.prompt),
+                                     instrumental=True, duration_seconds=duration, bpm=base_bpm,
+                                     key_scale=key_scale, guidance_scale=request.guidance_scale,
+                                     model=settings.generation.remix_model, task_type="text2music",
+                                     source_path=None, cover_strength=None,
+                                     external_voice=True, seed=request.seed,
+                                     batch_size=settings.generation.vocal_base_batch_size)
+        # "cover": reestiliza el instrumental separado y hereda acordes y
+        # melodía. Obedece menos al prompt que la base desde texto.
+        strength = (settings.generation.vocal_base_cover_strength
+                    if request.cover_strength is None else float(request.cover_strength))
+        return GenerationRequest(prompt=caption,
+                                 constraint_prompt=style_caption(request.prompt),
+                                 instrumental=True, duration_seconds=duration, bpm=base_bpm,
+                                 key_scale=key_scale, guidance_scale=request.guidance_scale,
+                                 model=settings.generation.remix_model, task_type="cover",
+                                 source_path=str(cover_source or source), cover_strength=strength,
+                                 external_voice=True, seed=request.seed,
+                                 batch_size=settings.generation.vocal_base_batch_size)
+    return GenerationRequest(prompt=caption,
                              constraint_prompt=style_caption(request.prompt), lyrics=request.lyrics,
                              instrumental=request.instrumental, duration_seconds=request.duration_seconds,
                              bpm=int(round(request.bpm)) if request.bpm else None,
                              seed=request.seed,
+                             guidance_scale=request.guidance_scale,
                              model=settings.generation.remix_model, task_type="cover",
                              source_path=str(source), cover_strength=(settings.generation.remix_cover_strength
                              if request.cover_strength is None else request.cover_strength))
 
 
-_groove_cache: dict[tuple[str, float], dict] = {}
+# Caché de mediciones de groove: LRU acotada (64) y no un FIFO ciego: una
+# canción que se vuelve a abrir no debe expulsar antes de tiempo.
+_groove_cache: OrderedDict[tuple[str, float], tuple[dict, str | None]] = OrderedDict()
 
 
 async def _cached_detect_groove(source: Path) -> tuple[dict, str | None]:
     key = (str(source.resolve()), source.stat().st_mtime if source.exists() else 0.0)
     cached = _groove_cache.get(key)
     if cached is not None:
+        _groove_cache.move_to_end(key)
         return cached[0], cached[1]
     groove_error: str | None = None
     try:
@@ -1350,8 +1447,9 @@ async def _cached_detect_groove(source: Path) -> tuple[dict, str | None]:
                 "phase_ms": 0.0,
                 "period_ms": None,
             }
-        except Exception as fallback_exc:  # noqa: BLE001
-            logger.warning(f"Análisis de respaldo también falló para {source.name}: {fallback_exc}")
+        except (ValueError, OSError, RuntimeError, CouldntDecodeError) as fallback_exc:
+            # Fallo esperado de audio/IO: se degrada y se registra con detalle.
+            logger.warning(f"Análisis de respaldo también falló para {source.name}: {fallback_exc!r}")
             try:
                 from pydub import AudioSegment
                 audio = await asyncio.to_thread(lambda: AudioSegment.from_file(str(source)))
@@ -1362,8 +1460,8 @@ async def _cached_detect_groove(source: Path) -> tuple[dict, str | None]:
                     "phase_ms": 0.0,
                     "period_ms": None,
                 }
-            except Exception as last_exc:  # noqa: BLE001
-                logger.warning(f"No se pudo leer el audio de respaldo {source.name}: {last_exc}")
+            except (OSError, RuntimeError, CouldntDecodeError) as last_exc:
+                logger.warning(f"No se pudo leer el audio de respaldo {source.name}: {last_exc!r}")
                 groove = {
                     "bpm": None,
                     "duration_seconds": None,
@@ -1372,16 +1470,88 @@ async def _cached_detect_groove(source: Path) -> tuple[dict, str | None]:
                     "period_ms": None,
                 }
     _groove_cache[key] = (groove, groove_error)
-    if len(_groove_cache) > 64:
-        _groove_cache.pop(next(iter(_groove_cache)))
+    _groove_cache.move_to_end(key)
+    while len(_groove_cache) > settings.remix.groove_cache_entries:
+        _groove_cache.popitem(last=False)
     return groove, groove_error
+
+
+# Tonalidad estimada de la fuente, cacheada igual que el groove: el preview y
+# la ejecución deben ver EXACTAMENTE la misma estimación (nada de medir dos
+# veces y que el envío diga otra cosa).
+_key_cache: OrderedDict[tuple[str, int], tuple[dict | None, str | None]] = OrderedDict()
+
+
+async def _cached_detect_key(source: Path) -> tuple[dict | None, str | None]:
+    try:
+        stamp = source.stat().st_mtime_ns if source.exists() else 0
+    except OSError:
+        stamp = 0
+    cache_key = (str(source.resolve()), stamp)
+    cached = _key_cache.get(cache_key)
+    if cached is not None:
+        _key_cache.move_to_end(cache_key)
+        return cached[0], cached[1]
+    error: str | None = None
+    try:
+        info = await asyncio.to_thread(
+            detect_key,
+            source,
+            max_seconds=settings.remix.key_analysis_seconds,
+            min_correlation=settings.remix.key_min_correlation,
+            min_margin=settings.remix.key_min_margin,
+            min_frames=settings.remix.key_min_frames,
+        )
+    except (ValueError, FileNotFoundError, OSError, RuntimeError, CouldntDecodeError) as exc:
+        info, error = None, str(exc)
+        logger.warning(f"No se pudo estimar la tonalidad de {source.name}: {exc}")
+    _key_cache[cache_key] = (info, error)
+    _key_cache.move_to_end(cache_key)
+    while len(_key_cache) > settings.remix.groove_cache_entries:
+        _key_cache.popitem(last=False)
+    return info, error
+
+
+async def _measure_project_key(path: Path) -> dict:
+    """Tonalidad de la fuente para full/region/groups, con la caché del preview.
+
+    Devuelve siempre un dict: la estimación o, si no hubo, `confident: False`
+    con el motivo real. El runtime decide si viaja al motor y qué declarar.
+    """
+    info, error = await _cached_detect_key(path)
+    if info is not None:
+        return info
+    return {"confident": False, "key": None, "error": error or "sin material tonal"}
+
+
+async def _vocal_base_key(
+    source: Path, base_path: Path
+) -> tuple[dict | None, str | None, str | None]:
+    """Tonalidad de referencia del modo voz: el instrumental separado.
+
+    La mezcla con la voz puede no dar tramas suficientes para estimar el
+    tono (2026-12-06, «Serafin»: «3 de 5»); el stem sin voz sí puede darlas.
+    Si el stem tampoco llega al umbral, se conserva el intento sobre la
+    mezcla original. Nunca se inventa una tonalidad ni se envía una no
+    confiable al motor.
+    """
+    base_key, base_error = await _cached_detect_key(base_path)
+    if base_key and base_key.get("confident"):
+        return base_key, base_error, "instrumental"
+    mix_key, mix_error = await _cached_detect_key(source)
+    if mix_key and mix_key.get("confident"):
+        return mix_key, base_error, "mezcla original (respaldo)"
+    return None, base_error or mix_error, None
 
 
 async def _prepare_ai_preview(request: AiRemixRequest):
     source = _find_audio(request.file_name, request.source_kind)
     groove, groove_error = await _cached_detect_groove(source)
+    key_info, key_error = (await _cached_detect_key(source)) if request.mode == "voz" else (None, None)
     try:
-        generation = await asyncio.to_thread(_prepare_ai_generation, request, source, groove)
+        generation = await asyncio.to_thread(
+            _prepare_ai_generation, request, source, groove, key_info
+        )
         prepared = music.preview(generation)
     except (ValueError, FileNotFoundError, MusicEngineError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1395,6 +1565,7 @@ async def _prepare_ai_preview(request: AiRemixRequest):
                               "source_duration_seconds": groove.get("duration_seconds"),
                               "source_bpm_measured": groove.get("bpm"),
                               "source_bpm_confidence": groove.get("confidence"),
+                              "source_key": key_info,
                               "separation_required": request.mode == "voz",
                               "voice": "source_recording" if request.mode == "voz" else "resynthesized"}
     prepared["provenance"]["model"] = "configuration"
@@ -1404,11 +1575,65 @@ async def _prepare_ai_preview(request: AiRemixRequest):
         prepared["provenance"]["bpm"] = "request" if request.bpm else "source_analysis"
         prepared["provenance"]["audio_duration"] = "request" if request.duration_seconds is not None else "source_duration"
         prepared["provenance"]["lyrics"] = "instrumental_base_contract"
-        prepared["warnings"].append("La separación de voz es estimada. Su arreglo y alineación sobre la base dependen del audio generado y se registran después.")
+        base_mode = _vocal_base_mode(request)
+        prepared["provenance"]["task_type"] = (
+            "voice_base_text2music_contract" if base_mode == "prompt"
+            else "voice_base_cover_contract")
+        if base_mode == "cover":
+            # La separación ocurre al ejecutar: el cover oirá el instrumental
+            # separado, no la mezcla con la voz. El preview no inventa una ruta.
+            prepared["provenance"]["src_audio_path"] = "pending_derived_material"
+            prepared["effective_parameters"]["src_audio_path"] = None
+            prepared["pending_material"] = [{
+                "parameter": "src_audio_path", "path": None,
+                "why": "El cover oye el instrumental separado; la separación ocurre al ejecutar.",
+            }]
+        else:
+            # La base sale solo del texto: no hay fuente que copiar. La ruta
+            # del stem separado no se envía al motor como audio de origen.
+            prepared["provenance"]["src_audio_path"] = "prompt_only"
+            prepared["effective_parameters"].pop("src_audio_path", None)
+            prepared.pop("pending_material", None)
+        if key_info and key_info.get("confident"):
+            prepared["provenance"]["key_scale"] = "source_analysis"
+        else:
+            prepared["provenance"]["key_scale"] = "not_detected"
+        if base_mode == "cover":
+            prepared["warnings"].append(
+                "La base se genera como cover del instrumental separado: conserva acordes "
+                "y melodía para que la voz encaje, y no oye tu voz original."
+            )
+        else:
+            prepared["warnings"].append(
+                "La base se genera solo desde el texto: el estilo manda. Después se miden "
+                "su tempo y su tonalidad reales para cuadrar tu voz; si no coinciden, la "
+                "mezcla se marca."
+            )
+        prepared["warnings"].append("La separación de voz es estimada. Su arreglo y alineación sobre la base se miden en el audio generado y se registran después.")
         if request.lyrics:
             prepared["warnings"].append("La letra nueva no se usa al conservar la grabación original de voz.")
-        if request.cover_strength is not None:
-            prepared["warnings"].append("La fuerza de cover no se usa al generar una base nueva.")
+        if key_info and key_info.get("confident"):
+            prepared["warnings"].append(
+                f"Tonalidad estimada de la fuente: {key_info['key']} "
+                f"(correlación {key_info['correlation']:.2f}). Al ejecutar se mide sobre "
+                "el instrumental separado y se envía al motor solo si sigue siendo fiable."
+            )
+        else:
+            if key_info:
+                detail = (
+                    f"la estimación {key_info['key']} no llegó al umbral "
+                    f"(margen {key_info['margin']:.2f}, correlación "
+                    f"{key_info['correlation']:.2f}, {key_info['frames']} tramas)"
+                )
+            elif key_error:
+                detail = key_error
+            else:
+                detail = "sin medición"
+            prepared["warnings"].append(
+                f"En el preview no hay instrumental separado ({detail}); al ejecutar se "
+                "medirá su tonalidad y se enviará al motor solo si es fiable. Si no lo es, "
+                "la base elegirá la suya."
+            )
     return source, groove, prepared
 
 
@@ -1419,11 +1644,11 @@ async def audio_remix_ai_preview(request: AiRemixRequest) -> dict[str, Any]:
 
 @app.post("/audio/remix/ai")
 async def audio_remix_ai(request: AiRemixRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
-    """Remix con IA en pasos visibles: separa la voz, crea la base y mezcla.
+    """Remix con IA en pasos visibles: separa la voz, reestiliza y mezcla.
 
-    Es lo que pide un bootleg: la misma voz con música nueva hecha desde un
-    prompt. Cada paso se refleja en `phase`/`events` para que la UI nunca
-    parezca colgada.
+    Es lo que pide un bootleg: la misma voz sobre un cover de la mezcla
+    original (conserva acordes y melodía). Cada paso se refleja en
+    `phase`/`events` para que la UI nunca parezca colgada.
     """
     source, groove, prepared = await _prepare_ai_preview(request)
     if (busy := _gpu_busy()):
@@ -1462,70 +1687,303 @@ async def audio_remix_ai(request: AiRemixRequest, background_tasks: BackgroundTa
     return {"status": "accepted", "job_id": job_id, "base_bpm": groove["bpm"]}
 
 
+def _vocal_base_tempo_attempts(value: Any) -> int:
+    """Muestras de base permitidas en modo voz: una y sus reintentos.
+
+    Es configuración (`generation.vocal_base_tempo_attempts`), no un número
+    mágico: 3 significa una base y dos reintentos si no obedece al tempo.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise MusicEngineError("vocal_base_tempo_attempts debe ser un entero ≥ 1")
+    return value
+
+
+def _tempo_obeys(measured: dict | None, target_bpm: float | None,
+                 tolerance_bpm: float) -> bool | None:
+    """¿La base medida obedece al BPM pedido? None = no había BPM que exigir.
+
+    La tolerancia es absoluta (config `tempo_verify_tolerance_bpm`) y se aplica
+    sobre la octava más cercana (x1, x2, /2): dos detectores pueden fijar la
+    misma rejilla a la mitad o al doble sin que el tempo sea otro. Una relación
+    que no sea de octava no se fuerza. Una base sin pulso medible no acredita
+    el tempo pedido: cuenta como que no cumple.
+    """
+    if target_bpm is None:
+        return None
+    if isinstance(tolerance_bpm, bool) or not isinstance(tolerance_bpm, (int, float)) \
+            or tolerance_bpm < 0:
+        raise MusicEngineError("La tolerancia de verificación BPM debe ser no negativa")
+    if not measured:
+        return False
+    try:
+        bpm = nearest_octave_bpm(float(measured["bpm"]), float(target_bpm))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return abs(bpm - float(target_bpm)) <= float(tolerance_bpm)
+
+
+def _select_tempo_attempt(take: list[tuple], attempt: int, attempts: int,
+                          target_bpm: float | None) -> tuple[list[tuple], str | None, bool]:
+    """Qué base se publica tras medir un intento y si hay que pedir otra.
+
+    Devuelve (bases elegidas, estado, ¿otro intento?). Un lote se conserva
+    entero si alguna toma obedece; si ninguna lo hace y quedan intentos, se
+    pide otra muestra; agotados, se publica la última con su medida real
+    («last_marked», decisión del usuario 2026-12-08).
+    """
+    if (isinstance(attempt, bool) or isinstance(attempts, bool)
+            or not isinstance(attempt, int) or not isinstance(attempts, int)
+            or attempts < 1 or not 1 <= attempt <= attempts):
+        raise MusicEngineError("Intento fuera del rango configurado")
+    if target_bpm is None:
+        return take, "not_requested", False
+    obeying = [item for item in take if item[3] is not False]
+    if obeying:
+        state = "compliant" if len(obeying) == len(take) else "compliant_partial"
+        return obeying, state, False
+    if attempt >= attempts:
+        return take, "last_marked", False
+    return take, None, True
+
+
+async def _measure_base_tempo(path: Path) -> tuple[dict | None, str | None]:
+    """BPM de la base generada: envolvente de mezcla y, si falla, ataques.
+
+    La base de una voz no es una mezcla: si su envolvente es una meseta, la
+    rejilla de golpes mide el pulso sobre los ataques. Devuelve la medida y,
+    solo si ninguna de las dos mide, el motivo real.
+    """
+    try:
+        return await asyncio.to_thread(detect_groove, path), None
+    except (ValueError, FileNotFoundError) as exc:
+        envelope_error = str(exc)
+    try:
+        return await asyncio.to_thread(detect_beat, path), None
+    except (ValueError, FileNotFoundError) as exc:
+        return None, f"{envelope_error}; rejilla de golpes: {exc}"
+
+
 async def _mezclar_voz_en_base(
     base_path: Path,
     vocals_path: Path,
-    base_bpm: int | None,
-    groove: dict,
+    source_groove: dict,
     mix_name: str,
     step: Any,
+    source_key: dict | None = None,
 ) -> tuple[Path, dict]:
-    """Cuadra la voz separada sobre una base nueva y la mezcla (modo voz).
+    """Cuadra la voz separada sobre la base REAL que ha sonado (modo voz).
 
-    Primero `plan_vocal_arrangement` (reparte la voz en trozos sin
-    estirarla); si no hay arreglo posible, reserva con `mix_tracks` y el
-    cuadre de tempos. Devuelve (mezcla, info de mezcla).
+    Mide la base (BPM, fase y tonalidad) y la voz; si la base cambió de
+    tonalidad, transpone la voz al tono de la base (dentro del límite) sin
+    cambiar su tempo. Marca `key_match`/`tempo_match` para que la variante se
+    publique con aviso, nunca se descarta. Sin medidas fiables no se estira
+    ni se desplaza nada: se mezcla y se declara.
+
+    Si `detect_groove` rechaza la base (la meseta de una mezcla densa), se mide
+    la rejilla con `detect_beat` antes de renunciar al cuadre: el pulso de una
+    base generada se mide mejor sobre sus ataques que sobre su envolvente RMS.
     """
-    def _arrangement() -> dict | None:
-        return plan_vocal_arrangement(base_path, vocals_path, settings.mixer, base_bpm=base_bpm)
-
+    base_groove: dict | None = None
+    base_error: str | None = None
+    base_origin = "detect_groove"
+    vocal_groove: dict | None = None
+    vocal_origin = "voz separada"
+    vocal_error: str | None = None
     try:
-        arrangement = await asyncio.to_thread(_arrangement)
-    except ValueError as exc:
-        raise MusicEngineError(str(exc)) from exc
-    mixed = _unique_output_path(_safe_name(mix_name, DEFAULT_STEM), ".mp3")
-    if arrangement:
-        step(arrangement["explanation"])
+        base_groove = await asyncio.to_thread(detect_groove, base_path)
+    except (ValueError, FileNotFoundError) as exc:
+        base_error = str(exc)
+        # La envolvente RMS de una base generada densa es una meseta y el
+        # detector de groove la rechaza con razón. La rejilla de golpes mide
+        # el pulso sobre los ataques; si es fiable, la voz se cuadra con ella.
+        try:
+            base_groove = await asyncio.to_thread(detect_beat, base_path)
+            base_origin = "beat_tracker"
+        except (ValueError, FileNotFoundError) as beat_exc:
+            base_error = f"{base_error}; rejilla de golpes: {beat_exc}"
+    base_key, base_key_error = await _cached_detect_key(base_path)
+    relation = (
+        key_relation(source_key, base_key)
+        if source_key and source_key.get("confident")
+        and base_key and base_key.get("confident")
+        else None
+    )
+    key_match = relation["compatible"] if relation else None
+    tempo_match = None
+    if base_groove and float(source_groove.get("confidence") or 0) >= MIN_GROOVE_CONFIDENCE:
+        tempo_match = abs(
+            float(base_groove["bpm"]) - float(source_groove["bpm"])
+        ) <= settings.remix.tempo_verify_tolerance_bpm
+    if base_groove and base_origin == "beat_tracker":
+        step(
+            f"La base no dio pulso con la envolvente de mezcla ({base_error}). "
+            f"La rejilla de golpes sí: {base_groove['bpm']:.2f} bpm "
+            f"(confianza {base_groove['confidence']:.2f}), "
+            f"fase {base_groove['phase_ms']:+.1f} ms. La voz se cuadra con esa rejilla."
+        )
+    elif base_groove:
+        step(
+            f"Base medida de verdad: {base_groove['bpm']:.2f} bpm "
+            f"(confianza {base_groove['confidence']:.2f}), "
+            f"fase {base_groove['phase_ms']:+.1f} ms."
+        )
+    else:
+        step(f"La base no dio un pulso fiable ({base_error}); no se da por bueno el BPM pedido.")
+    if base_key:
+        step(f"Tonalidad medida de la base: {base_key['key']} "
+             f"(correlación {base_key['correlation']:.2f}"
+             f"{', confiada' if base_key.get('confident') else ', no confiada'}).")
+    elif base_key_error:
+        step(f"No se pudo medir la tonalidad de la base ({base_key_error}).")
+
+    # Transposición de la VOZ al tono de la base (solo si ambas son fiables).
+    shift = 0
+    transposed: Path | None = None
+    if relation and relation.get("compatible") is False and relation.get("semitones"):
+        candidate = int(relation["semitones"])
+        limit = int(settings.remix.vocal_transpose_max_semitones)
+        if abs(candidate) <= limit:
+            temp = _unique_output_path(
+                _safe_name(f"{vocals_path.stem}-tono{candidate:+d}", DEFAULT_STEM), ".wav"
+            )
+            try:
+                await asyncio.to_thread(
+                    pitch_shift, vocals_path, temp, candidate,
+                    settings.remix.sample_rate,
+                )
+                transposed, shift = temp, candidate
+                step(
+                    f"Tonalidad distinta: base {base_key['key']} y fuente "
+                    f"{source_key['key']}. Transpongo la voz {candidate:+d} semitonos "
+                    "sin cambiar su tempo."
+                )
+            except (ValueError, RuntimeError) as exc:
+                step(f"No se pudo transponer la voz ({exc}); se marca y se mezcla sin tocar.")
+        else:
+            step(
+                f"Tonalidad distinta: base {base_key['key']} y fuente {source_key['key']}. "
+                f"El ajuste sería {candidate:+d} semitonos, fuera del límite "
+                f"±{limit}; no se toca la voz."
+            )
+    elif relation and relation.get("compatible"):
+        step(
+            f"Tonalidad compatible: fuente {source_key['key']} y base "
+            f"{base_key['key']} ({relation['relation']})."
+        )
+    elif base_key and source_key and not (base_key.get("confident") and source_key.get("confident")):
+        step("Sin comparación tonal fiable: falta confianza en la base o en la fuente.")
+
+    vocal_for_mix = transposed or vocals_path
+    try:
+        try:
+            vocal_groove = await asyncio.to_thread(detect_groove, vocal_for_mix)
+        except (ValueError, FileNotFoundError) as exc:
+            vocal_error = str(exc)
+            if float(source_groove.get("confidence") or 0) >= MIN_GROOVE_CONFIDENCE:
+                vocal_groove, vocal_origin = source_groove, "mezcla original (respaldo)"
+        if vocal_groove:
+            step(f"Voz medida en {vocal_origin}: {vocal_groove['bpm']:.2f} bpm "
+                 f"(confianza {float(vocal_groove.get('confidence') or 0):.2f}).")
+        else:
+            step(f"La voz no dio un pulso fiable ({vocal_error}); no se puede cuadrar con datos.")
+
+        alignment = plan_alignment(base_groove, vocal_groove) if base_groove and vocal_groove else None
+        octave = None
+        if (alignment is None and base_groove and vocal_groove
+                and float(base_groove.get("confidence") or 0) >= MIN_GROOVE_CONFIDENCE
+                and float(vocal_groove.get("confidence") or 0) >= MIN_GROOVE_CONFIDENCE):
+            try:
+                octave = octave_relation(
+                    float(base_groove["bpm"]), float(vocal_groove["bpm"]),
+                    settings.mixer.octave_match_tolerance,
+                )
+            except ValueError as exc:
+                step(f"No se pudo comparar el tempo por octava ({exc}).")
+        if octave:
+            tempo_match = True
+
+        measured_bpm = float(base_groove["bpm"]) if base_groove else None
+
+        def _arrangement() -> dict | None:
+            return plan_vocal_arrangement(
+                base_path, vocal_for_mix, settings.mixer, base_bpm=measured_bpm
+            )
+
+        try:
+            arrangement = await asyncio.to_thread(_arrangement)
+        except ValueError as exc:
+            raise MusicEngineError(str(exc)) from exc
+        mixed = _unique_output_path(_safe_name(mix_name, DEFAULT_STEM), ".mp3")
+        marks = {
+            "base_groove": base_groove,
+            "base_groove_origin": base_origin if base_groove else None,
+            "vocal_groove": vocal_groove,
+            "vocal_groove_origin": vocal_origin,
+            "base_key": base_key,
+            "source_key": source_key,
+            "key_match": key_match,
+            "tempo_match": tempo_match,
+            "tempo_octave": octave,
+            "transpose_semitones": shift,
+            "harmonically_aligned": (
+                True if key_match or shift else False if key_match is False else None
+            ),
+        }
+        if arrangement:
+            step(arrangement["explanation"])
+            info = await asyncio.to_thread(
+                MixerService.arrange_vocals,
+                str(base_path),
+                str(vocal_for_mix),
+                str(mixed),
+                arrangement,
+                normalize_lufs=True,
+                fade_s=settings.mixer.vocal_slice_fade_s,
+                peak_limit_dbfs=settings.remix.peak_limit_dbfs,
+            )
+            info.update(marks)
+            return mixed, info
+
+        if octave:
+            measured_side = "la mitad" if octave == "half" else "el doble"
+            step(
+                f"Tempo compatible por octava: base {float(base_groove['bpm']):.2f} bpm y voz "
+                f"{float(vocal_groove['bpm']):.2f} bpm (la voz se midió a {measured_side} del pulso). "
+                "Coinciden: se mezcla sin estirar ni inventar fase."
+            )
+        elif alignment is None:
+            if base_groove is None:
+                reason = f"la base no se pudo medir ({base_error})"
+            elif vocal_groove is None:
+                reason = f"la voz no se pudo medir ({vocal_error})"
+            else:
+                ratio = float(base_groove["bpm"]) / float(vocal_groove["bpm"])
+                reason = (
+                    f"la base va a {float(base_groove['bpm']):.2f} bpm y la voz a "
+                    f"{float(vocal_groove['bpm']):.2f} bpm: el ajuste sería ×{ratio:.2f}, "
+                    f"fuera de ×{MIN_TEMPO_RATIO:.2f}–×{MAX_TEMPO_RATIO:.2f}"
+                )
+            step(f"Sin cuadre: {reason}. Se mezcla sin estirar; no se inventa fase.")
+        else:
+            step(
+                f"Cuadre medido: base {alignment['base_bpm']:.2f} bpm y voz "
+                f"{alignment['vocal_bpm']:.2f} bpm → ×{alignment['tempo_ratio']:.4f}, "
+                f"desfase {alignment['delay_ms']:+.1f} ms."
+            )
         info = await asyncio.to_thread(
-            MixerService.arrange_vocals,
+            MixerService.mix_tracks,
             str(base_path),
-            str(vocals_path),
+            str(vocal_for_mix),
             str(mixed),
-            arrangement,
+            alignment=alignment,
             normalize_lufs=True,
-            fade_s=settings.mixer.vocal_slice_fade_s,
             peak_limit_dbfs=settings.remix.peak_limit_dbfs,
         )
+        info.update(marks)
         return mixed, info
-
-    def _alignment() -> dict | None:
-        if not base_bpm:
-            try:
-                nueva = detect_groove(base_path)
-            except (ValueError, FileNotFoundError):
-                return None
-        else:
-            nueva = {"bpm": float(base_bpm), "confidence": 1.0, "phase_ms": 0.0}
-        return plan_alignment(nueva, groove)
-
-    alignment = await asyncio.to_thread(_alignment)
-    if alignment is None:
-        step("La voz entra a su tempo: estirarla la deformaría.")
-    else:
-        step(
-            f"Voz a {alignment['vocal_bpm']:.0f} bpm, base a "
-            f"{alignment['base_bpm']:.0f}: se cuadra ×{alignment['tempo_ratio']:.2f}."
-        )
-    info = await asyncio.to_thread(
-        MixerService.mix_tracks,
-        str(base_path),
-        str(vocals_path),
-        str(mixed),
-        alignment=alignment,
-        normalize_lufs=True,
-        peak_limit_dbfs=settings.remix.peak_limit_dbfs,
-    )
-    return mixed, info
+    finally:
+        if transposed is not None:
+            transposed.unlink(missing_ok=True)
 
 
 async def _modo_conservar_voz(
@@ -1538,15 +1996,18 @@ async def _modo_conservar_voz(
     step: Any,
     on_update: Any,
 ) -> None:
-    """Modo voz (spec/02 [R5]): tu voz se conserva, la música es nueva.
+    """Modo voz (spec/02 [R5]): tu voz se conserva y la música se reestiliza.
 
-    Separa la voz (demucs), genera base instrumental con el SFT al tempo
-    del tema (medido; el pedido manda) y la cuadra debajo de la voz. La
-    letra no se usa: la voz la pone tu grabación. Las variantes del batch
-    se mezclan todas; el usuario elige en BIBLIOTECA.
+    Separa la voz (demucs), reestiliza el INSTRUMENTAL separado como cover
+    con el SFT al tempo y la tonalidad medidos (la base hereda acordes y
+    melodía, sin oír la voz original) y la cuadra debajo de la voz con el
+    groove REAL de la base; si la base cambió de tono, transpone la voz
+    dentro del límite. La letra no se usa: la voz la pone tu grabación. Las
+    variantes del batch se mezclan todas y se marcan; el usuario elige en
+    BIBLIOTECA.
     """
     started = job.get("started") or time.monotonic()
-    step("Modo conservar voz: separo tu voz y genero música nueva debajo.")
+    step("Modo conservar voz: separo tu voz y reestilizo tu instrumental como cover.")
     if (request.lyrics or "").strip():
         step("En este modo la letra no se usa: la voz la pone tu grabación.")
     step("Separando la voz de la pista original…")
@@ -1569,52 +2030,174 @@ async def _modo_conservar_voz(
         step(f"La base nueva se pide a {base_bpm} bpm ({'tu tempo' if request.bpm else 'el medido de tu tema'}).")
     else:
         step("Sin tempo fiable: la base sale al aire que le dé el estilo.")
-    generation = await asyncio.to_thread(_prepare_ai_generation, request, source, groove)
-    duration = generation.duration_seconds
-    step(f"Pidiendo la base nueva ({duration:g} s) con tu prompt, modelo estricto…")
-    job["effective_parameters"] = music.build_payload(generation)
-    job["engine_active"] = True
-    try:
-        task_id, _ = await music.submit(generation)
-        job["engine_task_id"] = task_id
-        _save_history()
-        final = await music.wait(task_id, on_update=on_update)
-    finally:
-        job["engine_active"] = False
-    _throw_if_cancelled(job)
-    if not final.succeeded:
-        raise MusicEngineError(final.error or "El motor terminó con error")
-    tracks = [item for item in final.tracks if item.file]
-    if not tracks:
-        raise MusicEngineError("El motor no devolvió audio")
+    key_info, key_error, key_origin = await _vocal_base_key(
+        source, settings.outputs_dir / stems["base"]
+    )
+    if key_info and key_info.get("confident"):
+        step(f"Tonalidad estimada de {key_origin}: {key_info['key']} "
+             f"(correlación {key_info['correlation']:.2f}); el cover la recibe.")
+    else:
+        reason = f" ({key_error})" if key_error else ""
+        step(f"Sin tonalidad fiable{reason}: la base elegirá la suya y se medirá el resultado.")
+    base_mode = _vocal_base_mode(request)
+    cover_source = settings.outputs_dir / stems["base"] if base_mode == "cover" else None
+    attempts = _vocal_base_tempo_attempts(settings.generation.vocal_base_tempo_attempts)
+    seed_max = int(settings.remix.parameters["seed"]["max"])
+    target_bpm = base_bpm
+    take: list[tuple[Path, Any, dict | None, bool | None]] = []
+    job["vocal_base_tempo"] = {
+        "requested_bpm": target_bpm,
+        "tolerance_bpm": settings.remix.tempo_verify_tolerance_bpm,
+        "attempts_allowed": attempts,
+        "attempts": [],
+        "selected": None,
+    }
+    for draw in range(attempts):
+        generation = await asyncio.to_thread(
+            _prepare_ai_generation, request, source, groove, key_info, cover_source,
+        )
+        if draw:
+            # Semilla nueva por intento: repetir la misma muestra devolvería
+            # el mismo audio y gastaría una generación sin probar otra toma.
+            generation.seed = replacement_request_seed(
+                request.seed, int(generation.batch_size or 1), draw, seed_max)
+        duration = generation.duration_seconds
+        if draw:
+            step(f"Intento {draw + 1}/{attempts}: pido otra base a {target_bpm} bpm "
+                 "(la anterior no obedeció al tempo pedido).")
+        elif base_mode == "cover":
+            step(f"Cover del instrumental separado con fuerza {generation.cover_strength:g} "
+                 f"({duration:g} s): hereda acordes y melodía sin oír tu voz.")
+        else:
+            step(f"Base nueva desde el texto ({duration:g} s): el prompt manda; "
+                 "tempo y tonalidad se miden después para cuadrar tu voz.")
+        if target_bpm:
+            step(f"Verificación del tempo: se exige {target_bpm} bpm "
+                 f"±{settings.remix.tempo_verify_tolerance_bpm:g} y se mide la base real.")
+        job["effective_parameters"] = music.build_payload(generation)
+        job["engine_active"] = True
+        try:
+            task_id, _ = await music.submit(generation)
+            job["engine_task_id"] = task_id
+            _save_history()
+            final = await music.wait(task_id, on_update=on_update)
+        finally:
+            job["engine_active"] = False
+        _throw_if_cancelled(job)
+        if not final.succeeded:
+            raise MusicEngineError(final.error or "El motor terminó con error")
+        tracks = [item for item in final.tracks if item.file]
+        if not tracks:
+            raise MusicEngineError("El motor no devolvió audio")
+        attempt_take: list[tuple[Path, Any, dict | None, bool | None]] = []
+        entries: list[dict] = []
+        for index, track in enumerate(tracks):
+            suffix = "" if len(tracks) == 1 else f"-v{index + 1}"
+            extra = "" if draw == 0 else f"-intento{draw + 1}"
+            base_path = _unique_output_path(
+                _safe_name(f"{stem}-base{extra}{suffix}", DEFAULT_STEM), ".mp3")
+            await music.download(track.file, base_path)
+            # La base es pieza intermedia (la final es la mezcla con tu voz):
+            # task "instrumental" para que BIBLIOTECA la aparte de las finales.
+            _carry_ficha(source, base_path, "instrumental", prompt=request.prompt,
+                         seed=track.seed, seed_origin=track.seed_origin,
+                         seed_requested=request.seed,
+                         effective_parameters=job.get("effective_parameters"),
+                         provenance=job.get("provenance"))
+            if target_bpm is None:
+                # Sin BPM objetivo no hay nada que verificar ni que reintentar:
+                # la base se medirá de todos modos al cuadrar la voz.
+                measured, measure_error, obeys = None, None, None
+            else:
+                measured, measure_error = await _measure_base_tempo(base_path)
+                obeys = _tempo_obeys(
+                    measured, target_bpm, settings.remix.tempo_verify_tolerance_bpm)
+            normalized = octave = None
+            if measured and target_bpm is not None:
+                try:
+                    raw_bpm = float(measured["bpm"])
+                    normalized = nearest_octave_bpm(raw_bpm, target_bpm)
+                    if abs(normalized - raw_bpm) > 1e-9:
+                        octave = "double" if normalized > raw_bpm else "half"
+                except (KeyError, TypeError, ValueError):
+                    normalized = octave = None
+            entries.append({
+                "file": base_path.name, "seed": track.seed,
+                "bpm": None if measured is None else measured.get("bpm"),
+                "confidence": None if measured is None else measured.get("confidence"),
+                "bpm_normalized": None if octave is None else round(normalized, 2),
+                "octave": octave,
+                "error": measure_error, "obeys": obeys,
+            })
+            if obeys is True:
+                if octave:
+                    factor = "×2" if octave == "double" else "÷2"
+                    step(f"Base medida: {float(measured['bpm']):.2f} bpm "
+                         f"({factor} = {normalized:.2f}). Cumple el tempo pedido.")
+                else:
+                    step(f"Base medida: {float(measured['bpm']):.2f} bpm. Cumple el tempo pedido.")
+            elif obeys is False:
+                detail = (f"{float(measured['bpm']):.2f} bpm" if measured
+                          else f"sin pulso medible ({measure_error})")
+                step(f"Base medida: {detail}; se pidió {target_bpm}. No cumple.")
+            attempt_take.append((base_path, track, measured, obeys))
+        job["vocal_base_tempo"]["attempts"].append({
+            "attempt": draw + 1, "seed": generation.seed, "tracks": entries})
+        take, state, again = _select_tempo_attempt(
+            attempt_take, draw + 1, attempts, target_bpm)
+        if state is not None:
+            job["vocal_base_tempo"]["selected"] = state
+        if not again:
+            if state == "last_marked":
+                step(f"Tras {attempts} intento(s) ninguna base obedeció a {target_bpm} bpm; "
+                     "se publica la última con su medida real y su aviso.")
+            break
+        step(f"Reintento {draw + 2}/{attempts}: el motor no obedeció al BPM pedido.")
     saved: list[str] = []
     metadata: list[dict] = []
-    for index, track in enumerate(tracks):
-        suffix = "" if len(tracks) == 1 else f"-v{index + 1}"
-        base_path = _unique_output_path(_safe_name(f"{stem}-base{suffix}", DEFAULT_STEM), ".mp3")
-        await music.download(track.file, base_path)
-        # La base es pieza intermedia (la final es la mezcla con tu voz):
-        # task "instrumental" para que BIBLIOTECA la aparte de las finales.
-        _carry_ficha(source, base_path, "instrumental", prompt=request.prompt,
-                     seed=track.seed, seed_origin=track.seed_origin,
-                     seed_requested=request.seed, effective_parameters=job.get("effective_parameters"),
-                     provenance=job.get("provenance"))
-        step(f"Cuadrando tu voz sobre la base {index + 1}/{len(tracks)}…")
+    for index, (base_path, track, _base_measure, _obeys) in enumerate(take):
+        suffix = "" if len(take) == 1 else f"-v{index + 1}"
+        step(f"Cuadrando tu voz sobre la base {index + 1}/{len(take)}…")
         mixed, info = await _mezclar_voz_en_base(
-            base_path, vocals_path, base_bpm, groove,
-            f"{stem}-con-voz{suffix}", step,
+            base_path, vocals_path, groove,
+            f"{stem}-con-voz{suffix}", step, key_info,
         )
+        if info.get("key_match") is False and not info.get("transpose_semitones"):
+            job.setdefault("warnings", []).append(
+                f"Variante {index + 1}: la base está en "
+                f"{(info.get('base_key') or {}).get('key', 'tonalidad desconocida')} y la "
+                f"fuente en {(info.get('source_key') or {}).get('key', 'tonalidad desconocida')}; "
+                "no se transpone por límite y la mezcla queda marcada."
+            )
+        if info.get("tempo_match") is False:
+            job.setdefault("warnings", []).append(
+                f"Variante {index + 1}: el tempo de la base no coincide con la fuente "
+                f"(tolerancia ±{settings.remix.tempo_verify_tolerance_bpm:g} BPM); queda marcada."
+            )
         job["peak_gain_db"] = info.get("peak_gain_db")
         job["target_true_peak_dbtp"] = info.get("target_true_peak_dbtp")
         _throw_if_cancelled(job)
         # [M3] Tempo de la mezcla final (voz + base): el que importa al oírla.
         measured = await asyncio.to_thread(_measure_bpm, mixed)
+        # La marca sobrevive en la ficha: BIBLIOTECA la enseña aunque se
+        # recargue la app; `None` significa «no medible», no «coincide».
+        coherence = {
+            "key_match": info.get("key_match"),
+            "tempo_match": info.get("tempo_match"),
+            "tempo_octave": info.get("tempo_octave"),
+            "transpose_semitones": info.get("transpose_semitones"),
+            "harmonically_aligned": info.get("harmonically_aligned"),
+            "base_key": (info.get("base_key") or {}).get("key"),
+            "source_key": (info.get("source_key") or {}).get("key"),
+            "base_bpm_measured": (info.get("base_groove") or {}).get("bpm"),
+        }
         _carry_ficha(source, mixed, "remix", prompt=request.prompt, seed=track.seed,
                      seed_origin=track.seed_origin, effective_parameters=job.get("effective_parameters"),
                      seed_requested=request.seed, provenance=job.get("provenance"),
                      peak_gain_db=info.get("peak_gain_db"),
                      target_true_peak_dbtp=info.get("target_true_peak_dbtp"),
                      published_true_peak_dbtp=(info.get("loudness") or {}).get("input_tp"),
+                     coherence=coherence,
                      **(measured or {}))
         saved.append(mixed.name)
         metadata.append({"file_name": mixed.name, "seed": track.seed,
@@ -1853,10 +2436,17 @@ async def _run_separate(job_id: str, source: Path, stem: str) -> None:
     job["status"] = "running"
     job["compute_active"] = True
     _push_event(job, "Separando la voz")
+    # Nombres libres reservados antes de separar: una segunda separación del
+    # mismo tema numera en vez de pisar la anterior (spec E1, nunca se pisa).
+    targets: dict[str, Path] = {}
     try:
+        targets = {
+            "voces": _unique_output_path(f"{stem}-voces", ".mp3"),
+            "base": _unique_output_path(f"{stem}-base", ".mp3"),
+        }
         result = await asyncio.to_thread(
             SeparatorService.separate, source, settings.outputs_dir, stem,
-            lambda: bool(job.get("cancelled")), settings.remix,
+            lambda: bool(job.get("cancelled")), settings.remix, targets,
         )
         _throw_if_cancelled(job)
         _carry_ficha(source, settings.outputs_dir / result["vocals"], "vocals")
@@ -1871,6 +2461,10 @@ async def _run_separate(job_id: str, source: Path, stem: str) -> None:
         )
     except Exception as exc:  # noqa: BLE001
         job["elapsed_seconds"] = _live_elapsed(job)
+        # Lo que este trabajo escribiera a medias no se publica.
+        for path in targets.values():
+            path.unlink(missing_ok=True)
+            _ficha_path(path).unlink(missing_ok=True)
         if job.get("cancelled"):
             job.update(status="failed", phase="Cancelado", error=CANCELLED_MESSAGE)
         else:
@@ -2345,7 +2939,7 @@ async def music_jobs() -> dict[str, Any]:
         key=lambda j: (order.get(j["status"], 4), j.get("created_at") or ""),
     )
     return {"items": items, "library_version": _library_version(),
-            "uploads_version": _audio_list_version(_uploads_dir(), ALLOWED_UPLOAD_SUFFIXES)}
+            "uploads_version": _audio_list_version(_uploads_dir(), set(settings.uploads.allowed_suffixes))}
 
 
 @app.get("/music/process-logs")
@@ -2411,7 +3005,11 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
 @app.get("/music/audio/{name}")
 async def music_audio(name: str) -> FileResponse:
     path = _resolve_output(name)
-    if not path.exists():
+    # Solo audio: las fichas (.ficha.json) viven en el mismo directorio y no
+    # deben salir por la ruta de audio.
+    if path.suffix.lower() not in settings.paths.audio_suffixes:
+        raise HTTPException(status_code=404, detail="Ese fichero no es un audio")
+    if not path.is_file():
         raise HTTPException(status_code=404, detail="Audio no generado todavía")
     # MIME por extensión (hoy todo es mp3; si un día hay wav no mentirá).
     media_type, _ = mimetypes.guess_type(path.name)
@@ -2436,6 +3034,9 @@ async def music_library() -> dict[str, Any]:
                 # (pista antigua o medición fallida): la UI no enseña nada.
                 "bpm_measured": None if ficha is None else ficha.get("bpm_measured"),
                 "bpm_confidence": None if ficha is None else ficha.get("bpm_confidence"),
+                # Equivalencia de octava ya decidida al medir (None si no aplica).
+                "bpm_normalized": None if ficha is None else ficha.get("bpm_normalized"),
+                "octave": None if ficha is None else ficha.get("octave"),
                 "key_scale": None if ficha is None else ficha.get("key_scale"),
                 "lyrics": None if ficha is None else ficha.get("lyrics"),
                 "model": None if ficha is None else ficha.get("model"),
@@ -2445,6 +3046,9 @@ async def music_library() -> dict[str, Any]:
                 # None en pistas antiguas o sin medición (la UI no enseña nada).
                 "published_true_peak_dbtp": None if ficha is None else ficha.get("published_true_peak_dbtp"),
                 "peak_gain_db": None if ficha is None else ficha.get("peak_gain_db"),
+                # Marca de coherencia tonal/rítmica del modo voz (None en
+                # pistas sin ella): la UI la enseña, no la inventa.
+                "coherence": None if ficha is None else ficha.get("coherence"),
             }
         )
     return {"outputs_dir": str(outputs), "items": items}
@@ -2455,8 +3059,6 @@ async def music_library() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 UPLOADS_SUBDIR = "uploads"
-ALLOWED_UPLOAD_SUFFIXES = {".mp3", ".wav"}
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 
 
 def _uploads_dir() -> Path:
@@ -2481,20 +3083,38 @@ async def audio_upload(file: UploadFile, quantize: bool = False) -> dict[str, An
     Devuelve features + hipótesis (música/voz/mixta) para que la UI
     pregunte al usuario qué quiere hacer. Nunca se asume nada.
     """
+    limits = settings.uploads
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED_UPLOAD_SUFFIXES:
-        raise HTTPException(status_code=400, detail="Solo se aceptan ficheros .mp3 y .wav")
-
-    data = await file.read()
-    if len(data) == 0:
-        raise HTTPException(status_code=400, detail="Fichero vacío")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="El fichero supera los 50 MB")
+    if suffix not in limits.allowed_suffixes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Solo se aceptan ficheros {', '.join(limits.allowed_suffixes)}",
+        )
+    # Tope en MB legible a partir de la configuración, no de un literal.
+    max_mb = limits.max_bytes // (1024 * 1024)
+    # Si el cliente declara el tamaño, se rechaza sin leer nada.
+    declared = getattr(file, "size", None)
+    if declared is not None and declared > limits.max_bytes:
+        raise HTTPException(status_code=413, detail=f"El fichero supera los {max_mb} MB")
 
     stem = Path(file.filename).stem
     safe = _safe_name(stem, "upload", suffix=suffix)
     target = _uploads_dir() / f"{uuid.uuid4().hex[:8]}-{safe}"
-    target.write_bytes(data)
+    written = 0
+    try:
+        # A trozos: un cuerpo enorme se corta al llegar al tope, sin cargarlo
+        # entero en memoria (el límite tiene que actuar ANTES, no después).
+        with target.open("wb") as handle:
+            while chunk := await file.read(limits.chunk_bytes):
+                written += len(chunk)
+                if written > limits.max_bytes:
+                    raise HTTPException(status_code=413, detail=f"El fichero supera los {max_mb} MB")
+                handle.write(chunk)
+        if written == 0:
+            raise HTTPException(status_code=400, detail="Fichero vacío")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
 
     try:
         analysis = await asyncio.to_thread(analyze_audio, target)
@@ -2541,7 +3161,7 @@ async def list_uploads() -> dict[str, Any]:
     """Lista los audios subidos (MP3 y WAV)."""
     items = []
     for path in sorted(_uploads_dir().iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-        if path.suffix.lower() in ALLOWED_UPLOAD_SUFFIXES:
+        if path.suffix.lower() in settings.uploads.allowed_suffixes:
             stat = path.stat()
             items.append(
                 {
@@ -2740,6 +3360,18 @@ def audio_peaks(
     }
 
 
+def _retuned(audio, frame_rate: int):
+    """El mismo PCM reinterpretado a otro frame rate (efecto de cinta).
+
+    Usa el constructor público de AudioSegment, no `_spawn` (privado y
+    susceptible a romperse al actualizar pydub).
+    """
+    from pydub import AudioSegment
+
+    return AudioSegment(data=audio.raw_data, sample_width=audio.sample_width,
+                        frame_rate=frame_rate, channels=audio.channels)
+
+
 def _render_remix_dsp(source: Path, output_path: Path, request: RemixRequest) -> float:
     """Aplica recorte, reverse, pitch, tempo, fundidos y gain con pydub.
 
@@ -2759,20 +3391,17 @@ def _render_remix_dsp(source: Path, output_path: Path, request: RemixRequest) ->
 
     if request.reverse:
         audio = audio.reverse()
+    # La frecuencia de salida es la configurada (remix.sample_rate), no un
+    # 44100 fijo: un remuestreo extra degradaba la calidad sin motivo.
+    output_rate = settings.remix.sample_rate
     if request.pitch_semitones != 0:
         # Pitch por resample (efecto de velocidad de cinta; clásico en remix)
         new_rate = int(audio.frame_rate * (2.0 ** (request.pitch_semitones / 12.0)))
-        audio = audio._spawn(
-            audio.raw_data,
-            overrides={"frame_rate": new_rate},
-        ).set_frame_rate(44100)
+        audio = _retuned(audio, new_rate).set_frame_rate(output_rate)
     if request.tempo != 1.0:
         # Tempo = cambiar velocidad de reproducción (compone con el pitch aquí)
         new_rate = int(audio.frame_rate * request.tempo)
-        audio = audio._spawn(
-            audio.raw_data,
-            overrides={"frame_rate": new_rate},
-        ).set_frame_rate(44100)
+        audio = _retuned(audio, new_rate).set_frame_rate(output_rate)
     if request.fade_in_ms > 0:
         audio = audio.fade_in(int(request.fade_in_ms))
     if request.fade_out_ms > 0:
@@ -2796,16 +3425,16 @@ async def audio_remix(request: RemixRequest) -> dict[str, Any]:
     # Busca en la lista que dice la UI (source_kind); sin ella, outputs primero.
     source = _find_audio(request.file_name, request.source_kind)
 
-    if not 0.5 <= request.tempo <= 2.0:
-        raise HTTPException(status_code=400, detail="tempo debe estar entre 0.5 y 2.0")
-    if not -12 <= request.pitch_semitones <= 12:
-        raise HTTPException(status_code=400, detail="pitch_semitones debe estar entre -12 y +12")
+    if not PROC_MIN_TEMPO <= request.tempo <= PROC_MAX_TEMPO:
+        raise HTTPException(status_code=400, detail=f"tempo debe estar entre {PROC_MIN_TEMPO:g} y {PROC_MAX_TEMPO:g}")
+    if not -PROC_MAX_PITCH <= request.pitch_semitones <= PROC_MAX_PITCH:
+        raise HTTPException(status_code=400, detail=f"pitch_semitones debe estar entre -{PROC_MAX_PITCH:g} y +{PROC_MAX_PITCH:g}")
     if not PROC_MIN_GAIN_DB <= request.gain_db <= PROC_MAX_GAIN_DB:
-        raise HTTPException(status_code=400, detail="gain_db fuera de rango (-24 a +24)")
+        raise HTTPException(status_code=400, detail=f"gain_db fuera de rango ({PROC_MIN_GAIN_DB:g} a +{PROC_MAX_GAIN_DB:g})")
     if not 0 <= request.fade_in_ms <= PROC_MAX_FADE_MS:
-        raise HTTPException(status_code=400, detail="fade_in_ms fuera de rango (0-10000)")
+        raise HTTPException(status_code=400, detail=f"fade_in_ms fuera de rango (0-{PROC_MAX_FADE_MS:g})")
     if not 0 <= request.fade_out_ms <= PROC_MAX_FADE_MS:
-        raise HTTPException(status_code=400, detail="fade_out_ms fuera de rango (0-10000)")
+        raise HTTPException(status_code=400, detail=f"fade_out_ms fuera de rango (0-{PROC_MAX_FADE_MS:g})")
 
     output_name = request.output_name
     stem = _safe_name(output_name, DEFAULT_STEM) if output_name else _derive_stem(request.file_name, "remix")
@@ -2902,11 +3531,11 @@ async def audio_process(request: AudioProcessRequest) -> dict[str, Any]:
     stem = _safe_name(request.output_name, DEFAULT_STEM) if request.output_name else _derive_stem(request.file_name, "edit")
 
     if not PROC_MIN_GAIN_DB <= request.gain_db <= PROC_MAX_GAIN_DB:
-        raise HTTPException(status_code=400, detail="gain_db fuera de rango (-24 a +24)")
+        raise HTTPException(status_code=400, detail=f"gain_db fuera de rango ({PROC_MIN_GAIN_DB:g} a +{PROC_MAX_GAIN_DB:g})")
     if not 0 <= request.fade_in_ms <= PROC_MAX_FADE_MS:
-        raise HTTPException(status_code=400, detail="fade_in_ms fuera de rango (0-10000)")
+        raise HTTPException(status_code=400, detail=f"fade_in_ms fuera de rango (0-{PROC_MAX_FADE_MS:g})")
     if not 0 <= request.fade_out_ms <= PROC_MAX_FADE_MS:
-        raise HTTPException(status_code=400, detail="fade_out_ms fuera de rango (0-10000)")
+        raise HTTPException(status_code=400, detail=f"fade_out_ms fuera de rango (0-{PROC_MAX_FADE_MS:g})")
 
     async with await _dsp_write_lock(stem):
         output_path = _unique_output_path(stem, ".mp3")
@@ -3043,6 +3672,13 @@ async def music_write_lyrics(request: WriteLyricsRequest) -> dict[str, Any]:
             "El LM local no ha compuesto letra. Escribe dos frases y pulsa "
             "otra vez ESCRIBIRLA POR MÍ: la canción se construye con ellas."
         )
+        if request.lyrics.strip():
+            # Nunca se tira lo que escribió el usuario: se devuelve su texto
+            # y se dice de dónde sale (antes se etiquetaba «modelo» igual).
+            lyrics_text = request.lyrics.strip()
+            source = "tus_frases"
+        else:
+            source = "modelo_descartado"
 
     bpm = result.get("bpm")
     if not isinstance(bpm, (int, float)) or not 40 <= bpm <= 220:
@@ -3097,7 +3733,7 @@ _remix_runtime = RemixProjectRuntime(
     app, music, settings, remix_jobs, separate_jobs, _find_audio, _gpu_busy,
     _remember, _public_side_job, _push_event, _save_history, _unique_output_path,
     _safe_name, _carry_ficha, _measure_bpm, _now, _throw_if_cancelled,
-    lifecycle=engine_lifecycle,
+    lifecycle=engine_lifecycle, measure_key=_measure_project_key,
 )
 register_source_understanding(app, music, settings, _find_audio, _gpu_busy,
                               lifecycle=engine_lifecycle)

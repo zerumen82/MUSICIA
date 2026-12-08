@@ -75,6 +75,22 @@ La matriz distingue controles/previews de ejecución musical nueva. R9/R10/B6/B7
 **Como** usuario, **quiero** escribir una idea ("techno oscuro, 130 bpm") y
 obtener un MP3, **para** crear música sin saber producir.
 
+**Decisión (2026-12-08, a petición directa)**: si `detect_groove` rechaza la
+base real de una variante —la envolvente RMS de una mezcla generada densa es
+una meseta y ese rechazo protege a B6 de estirar un tempo falso—, el cuadre
+de la voz mide además la **rejilla de golpes** (`detect_beat`): flujo de
+ataques del bombo (40-120 Hz) y de banda ancha (200-4.000 Hz), peine armónico
+1/1+1/2+1/3+1/4 y prior log-normal de tempo, con preferencia por la octava
+rápida si sostiene casi la misma evidencia. La rejilla declara BPM, fase y
+confianza y solo se usa para cuadrar la voz; no acredita el BPM pedido de una
+variante ni relaja ningún corte de `detect_groove`. Si el ajuste sigue fuera
+de ×0,8–×1,25, la mezcla no se estira y el mensaje dice los BPM medidos de
+ambas pistas y la relación real. En las rutas `full`, `region` y `groups` la
+**tonalidad medida** de la fuente viaja como `key_scale` solo si `detect_key`
+la declara confiable; se mide una vez por trabajo con la caché del preview, se
+reusa al ejecutar y se declara en `provenance.key_scale` como
+`source_analysis` o `not_detected` (con aviso).
+
 **Criterios de aceptación**
 - [x] La UI ofrece ideas rápidas clicables y duración 10 s–10 min en min:seg
 - [x] El botón se deshabilita si no hay prompt o el motor está caído
@@ -570,11 +586,64 @@ nueva la genera el SFT (obedece el prompt) al tempo medido del tema salvo
 petición, y dura lo que el tema salvo petición. La base sale siempre
 instrumental (la voz la pone el original); la letra no se usa en este modo.
 
+**Decisiones (2026-12-06, a petición directa tras revisar logs)**: la base
+deja de ser un `text2music` a ciegas. Se genera como **cover del
+instrumental separado** (`src_audio` = stem base de Demucs, que es el que
+oye el motor al ejecutar; el preview lo declara `pending_derived_material`
+porque la separación ocurre después), con `audio_cover_strength` 0,5 de
+config o la fuerza manual que envíe la UI, para heredar acordes y melodía sin
+recibir la voz original en el acompañamiento. La tonalidad de la fuente se
+**estima** con cromagrama y perfiles de Krumhansl; `key_scale` solo viaja al
+motor si la estimación supera correlación, margen y tramas de config (si no,
+se declara «no detectada»). La alineación de la voz usa el **BPM y la fase
+medidos de la base real** (no el BPM pedido, que el motor solo usa como
+ancla), y la voz se mide en su stem con la mezcla original como respaldo
+declarado. Si la base medida cambia de tonalidad, la voz se **transpone** al
+tono de la base hasta `remix.vocal_transpose_max_semitones` (2 por defecto),
+conservando su tempo; si el ajuste excede el límite, no se toca. Cada
+variante se **marca** con `key_match`/`tempo_match`, la marca queda en su
+ficha (`coherence`) y BIBLIOTECA la muestra; se publica igual (no se
+descarta): las relativas mayor/menor cuentan como compatibles. Si no hay
+mediciones fiables, se mezcla sin estirar: nunca se inventa una fase.
+
+**Decisión (2026-12-06, segunda pasada tras revisar logs de «Serafin»)**:
+la tonalidad de referencia se mide en el **instrumental separado**
+(`stems["base"]`), no en la mezcla con la voz: la mezcla puede no dar tramas
+suficientes («3 de 5» en ese caso) mientras el stem da `A minor` confiada.
+Esa tonalidad es la que viaja al cover y la que `_mezclar_voz_en_base` compara
+con la base generada para transponer la voz. Solo si el stem no es fiable se
+cae a la mezcla original, y nunca se inventa una tonalidad. El lote del modo
+voz es `generation.vocal_base_batch_size = 1` por defecto (una sola copia); el
+lote global 2 se conserva para CREAR y los demás remixes. El resultado del
+remix muestra la **semilla y la tonalidad de la base** de cada variante.
+
+**Decisión (2026-12-07, tras revisar logs y auditar la lógica)**: el
+defecto del modo voz pasa a ser **`base_mode = "prompt"`**: la base se genera
+con `text2music` solo desde el texto, con el BPM y la tonalidad medidos como
+condicionamiento, y la voz se cuadra/transpone después contra lo que la base
+mida de verdad. El **cover del instrumental** queda como opción explícita
+(`base_mode = "cover"`), porque conserva armonía pero obedece menos al
+prompt. Además, **todo remix pide una sola copia** por defecto
+(`generation.remix_batch_size = 1`; el 2 es una opción explícita y CREAR
+conserva su lote global); BIBLIOTECA agrupa los intentos de la misma canción
+y deja las versiones anteriores detrás de un botón. El guard de pico del
+master atenúa con `mixer.peak_guard_margin_db` (0,1 dB) cuando el MP3 ya
+superó el techo, en vez de descartar una generación entera por un residuo de
+centésimas (caso real `72cdc252`, -0,95 dBTP).
+
 **Criterios de aceptación**
 - [x] `mode: reestilar | voz` en `AiRemixRequest` (otro valor → 422)
 - [x] Modo voz: separa la voz (demucs), genera base SFT instrumental al tempo del tema, la cuadra (`plan_vocal_arrangement`, reserva `mix_tracks`) y mezcla
-- [x] Se guardan mezcla(s) + base(s) + voz; el usuario elige en BIBLIOTECA (las 2 variantes del batch se mezclan las 2)
+- [x] Modo voz (2026-12-06): la base es `cover` del instrumental separado con fuerza 0,5 por defecto (manual manda); `key_scale` de la fuente solo si la estimación es fiable y `bpm`/`fase` de la base se miden antes de alinear (si no hay medida, no se estira)
+- [x] Modo voz (2026-12-06): si la base cambia de tonalidad, la voz se transpone al tono de la base dentro del límite configurado (tempo intacto); cada variante se publica marcada con `key_match`/`tempo_match`, sin descartarla
+- [x] Se guardan mezcla(s) + base(s) + voz; el usuario elige en BIBLIOTECA. Desde 2026-12-07 **todo remix usa 1 copia por defecto** (`generation.remix_batch_size`; el modo voz conserva `vocal_base_batch_size=1`); el lote 2 es una opción explícita y CREAR mantiene su lote global. BIBLIOTECA agrupa los intentos de la misma canción
+- [x] Modo voz (2026-12-06, segunda pasada): la tonalidad se mide en el instrumental separado (caída a la mezcla solo si el stem no es fiable), alimenta el cover y la comparación/transposición de la voz, y el resultado muestra semilla y tonalidad de base por variante
 - [x] La mesa ofrece VOZ + BASE NUEVA sin letra y sin fuerza (no aplican)
+- [x] Rejilla de golpes (2026-12-08): si el groove de la base es una meseta, `detect_beat` mide BPM y fase sobre los ataques y la voz se cuadra con esa medida; sin rejilla fiable o con ratio fuera de rango no se estira y se declaran los BPM reales
+- [x] Tonalidad en `full`/`region`/`groups` (2026-12-08): la tonalidad medida de la fuente viaja como `key_scale` solo si es confiable, se reusa entre preview y ejecución y se declara `source_analysis`/`not_detected`
+- [x] Cuadre por octava (2026-12-08): si el cociente base/voz cae fuera de ×0,80–×1,25 pero es ×2/÷2 dentro de `octave_match_tolerance` y ambas medidas superan la confianza mínima, la voz no se estira ni se desplaza (no hay nada que corregir): se marca `tempo_match=true` y `tempo_octave` en el resultado y en la ficha, y se declara en los pasos. Una relación ×1,33 o ×1,86 no se fuerza.
+- [x] Escalera de octavas en material legato (2026-12-08): cuando la envolvente de una voz separada da varias octavas casi empatadas (caso real: 39,74/79,47/158,94/211,83 BPM con evidencia 1,57/1,58/1,54/1,41), la nitidez de plegado no puede promover una octava más lenta del período elegido (`_is_slower_octave`) y la meseta del RMS no rechaza el pulso si el flujo de ataques sí destaca (`_require_onset_shoulder`). Resultado medido: 158,94 BPM en vez de 79,47, sin consultar el BPM pedido.
+- [x] La base del modo voz se verifica contra el BPM objetivo (2026-12-08): cada base descargada se mide (envolvente y rejilla de golpes de respaldo) y se exige ±`tempo_verify_tolerance_bpm` (2 BPM) del BPM pedido o del medido del tema. Si no obedece, se pide otra muestra con semilla nueva hasta `generation.vocal_base_tempo_attempts` (3 = una base y dos reintentos). El detalle vive en `job["vocal_base_tempo"]`; si ninguna obedece se publica la última marcada (`last_marked`) con su medida real, y solo se publican las tomas que cumplen cuando alguna lo hace.
 - [x] Piloto real 2026-10-06 (job `15d06c4b`): «Animales muertos» + hardcore 4x4 doble bombo → 2 mezclas 81.4 s, tempo 166.7 bpm (origen 166.25). Oído del usuario pendiente.
 - [x] MINUTOS en modo voz (restaurado 2026-10-07, se perdió en el refactor): vacío = dura el tema; elegido (1…`max_duration_seconds` de config) → `duration_seconds` al backend, que pide la base más larga. Aviso honesto: la voz se reparte en trozos, no se estira.
 

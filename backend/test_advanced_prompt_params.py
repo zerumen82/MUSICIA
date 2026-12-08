@@ -46,7 +46,10 @@ class AdvancedParamsReachEnginePayloadTest(unittest.TestCase):
                          self.settings.generation.guidance_by_model["acestep-v15-sft"])
         self.assertEqual(payload["inference_steps"],
                          self.settings.generation.steps_by_model["acestep-v15-sft"])
-        self.assertEqual(payload["batch_size"], self.settings.generation.batch_size)
+        # El remix tiene su propio defecto (una copia desde 2026-12-07);
+        # el lote global de CREAR sigue siendo el de la configuración.
+        self.assertEqual(payload["batch_size"], self.settings.generation.remix_batch_size)
+        self.assertEqual(self.settings.generation.remix_batch_size, 1)
         self.assertEqual(payload["use_format"], self.settings.generation.use_format)
 
     def test_el_modelo_del_remix_es_el_sft_que_siempre_activa_cfg(self):

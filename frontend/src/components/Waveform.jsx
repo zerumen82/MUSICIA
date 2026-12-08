@@ -131,8 +131,8 @@ function SourceWaveform({ fileName, onSelection, sourceKind = null, selection = 
     onSelection?.({ trim_start_s: next.start, trim_end_s: next.end });
   };
 
-  if (error) return <p className="mono text-[10px] st-err">{error}</p>;
-  if (!peaks) return <p className="mono text-[10px] text-[var(--faint)] animate-pulse">CARGANDO ONDA…</p>;
+  if (error) return <p className="mono text-[11px] st-err">{error}</p>;
+  if (!peaks) return <p className="mono text-[11px] text-[var(--faint)] animate-pulse">CARGANDO ONDA…</p>;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -146,6 +146,11 @@ function SourceWaveform({ fileName, onSelection, sourceKind = null, selection = 
         onPointerCancel={onUp}
         style={{ touchAction: 'none' }}
       />
+      <p role="status" aria-live="polite" className="sr-only">
+        {duration > 0
+          ? `Tramo seleccionado: ${(selStart * duration).toFixed(2)} a ${(selEnd * duration).toFixed(2)} segundos.`
+          : ''}
+      </p>
       {scales && <>
         <label className="label">INICIO ONDA
           <input aria-label="Inicio de la selección en la onda" type="range" min="0" max={selEnd * duration} step={Number(nudgeStep) > 0 ? nudgeStep : undefined} value={selStart * duration} disabled={disabled} onKeyDown={onKey('start')} onChange={(event) => change('start', event.target.value)} className="block w-full min-w-0" />

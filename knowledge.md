@@ -2,7 +2,7 @@
 
 Aplicación de escritorio para crear, mezclar y remixar música en el PC del usuario: FastAPI + React/Vite + Electron y ACE-Step 1.5. Este archivo es el mapa corto; los contratos y criterios están en `spec/`, la evidencia fechada en `memory.md`.
 
-## Estado vigente (2026-10-15)
+## Estado por apartados (cada apartado lleva su fecha; el detalle vigente está en `memory.md`)
 
 **Actualización de estabilidad, 2026-10-18**: Python del motor `.venv311` (3.11), arranque directo del modelo/LM configurados y offload CPU configurable para 8 GB. El supervisor no mata un motor presente por timeout de health. NumPy instalado y declarado; PCM vectorizado con vistas. El ensanchamiento por repetición no sustituye una continuación R17. Pruebas y límites de esta corrección en las últimas entradas de memory; R18 de liberación automática es todavía un plan pendiente. Los apartados siguientes conservan el contexto funcional fechado y no acreditan cierres nuevos.
 
@@ -19,7 +19,7 @@ Aplicación de escritorio para crear, mezclar y remixar música en el PC del usu
 - **Análisis de fuente**: `source_understanding.py` usa el análisis nativo local `full_analysis_only`; clasificación revisable, incertidumbre declarada. Hay evidencia de ejecución en XCIX. No convierte géneros inferidos en instrucciones del prompt.
 - **Audio**: intermedios de remix sin pérdida y exportación final; `MixLab` mezcla biblioteca/subidas mediante ffmpeg, con cuadre cuando la medida es fiable. Las fichas acompañan generación y operaciones derivadas.
 - **Cola y PARAR**: historial en disco y cancelación implementados; los trabajos interrumpidos no se reanudan como si siguieran ejecutándose. Cancelar generación puede reiniciar el motor. La prueba del ciclo real cancelar/liberar/recuperar seguía pendiente en la auditoría CI.
-- **Retirado**: locución edge-tts, endpoints TTS y pestaña VOZ; el canto sigue en CREAR. `Mixer.jsx` no se monta; `Sequencer.jsx` permanece fuera de la navegación.
+- **Retirado**: locución edge-tts, endpoints TTS y pestaña VOZ; el canto sigue en CREAR. `Mixer.jsx` se eliminó el 2026-12-06 (no se montaba); `Sequencer.jsx` permanece fuera de la navegación.
 - **R9/R10**: parcialmente cumplidos en la auditoría CI, con CHANGES_REQUESTED del cierre. Correcciones autorizadas por «HAZLO» en CII y en curso. No basta declarar «solo falta oído»: se exige completar comparación alineada, conflictos/preview, accesos y herramientas de prompts, sincronización regional y recorridos reales de UI/cancelación.
 
 ## Procesos y módulos
@@ -41,4 +41,4 @@ Arranque con ventana: `scripts/open_musicia.ps1`. Solo servicios: `scripts/start
 
 Globales en `~/.agents/`: sd-coordinator, sd-editor, sd-reviewer, sd-tester, sd-scout y sd-researcher. Musicales en `.agents/`: music-orchestrator, music-composer y audio-engineer. Flujo obligatorio: `spec/04-EJERCITO.md`.
 
-Hay tests automatizados backend unittest y frontend Node. CI registró 164/164 backend y 8/8 frontend, lint/build verdes y 15 audios válidos; ese PASS parcial no cerró R9/R10. La revisión del 2026-10-14 ejecutó 203/203 backend, 42/42 frontend y lint/build verdes (memory CXXX). HECHO exige ejecución real de los recorridos afectados, audio existente con tamaño/duración positivos, lint/build verdes, **PASS del tester + APPROVE del reviewer**, y evidencia en `memory.md`. La aceptación artística depende de escucha del usuario. Paquetes/modelos/skills se instalan únicamente con aprobación explícita; descargas y red se declaran en la bitácora.
+Hay tests automatizados backend unittest y frontend Node. Suite vigente el 2026-12-08: **643 backend (640 PASS/3 omitidos)** y **130 frontend**, lint/build verdes. CI registró 164/164 backend y 8/8 frontend, lint/build verdes y 15 audios válidos; ese PASS parcial no cerró R9/R10. La revisión del 2026-10-14 ejecutó 203/203 backend, 42/42 frontend y lint/build verdes (memory CXXX). Son referencias fechadas. HECHO exige ejecución real de los recorridos afectados, audio existente con tamaño/duración positivos, lint/build verdes, **PASS del tester + APPROVE del reviewer**, y evidencia en `memory.md`. La aceptación artística depende de escucha del usuario. Paquetes/modelos/skills se instalan únicamente con aprobación explícita; descargas y red se declaran en la bitácora.

@@ -88,12 +88,23 @@ class RemixContractTest(unittest.TestCase):
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 validate_project(self.request(scope="region", region_start=start, region_end=end), 30, self.settings)
 
-    def test_common_tempo_accepts_retained_groups_and_requires_reliable_source_bpm(self):
+    def test_common_tempo_accepts_retained_groups_and_degrades_without_reliable_source_bpm(self):
+        """Sin BPM original fiable no se tumba el remix: se avisa y no se cambia el tempo.
+
+        Decisión 2026-10-19 (memory 1.3.56): el BPM pedido no queda garantizado,
+        pero la operación sigue. `source_bpm_origin == "unmeasured"` es lo que el
+        llamador convierte en aviso para la UI.
+        """
         from remix_project import timeline_plan
         request = self.request(scope="groups", groups=self.groups(drums="transform"), bpm=180)
         validate_project(request, 30, self.settings)
-        with self.assertRaisesRegex(ValueError, "BPM original fiable"):
-            timeline_plan(request, 30, self.settings)
+        plan = timeline_plan(request, 30, self.settings)
+        self.assertEqual(plan["tempo_ratio"], 1.0)
+        self.assertIsNone(plan["source_bpm"])
+        self.assertEqual(plan["source_bpm_origin"], "unmeasured")
+        low = timeline_plan(request, 30, self.settings, {"bpm_measured": 120, "bpm_confidence": 0.05})
+        self.assertEqual(low["tempo_ratio"], 1.0)
+        self.assertEqual(low["source_bpm_origin"], "unmeasured")
         plan = timeline_plan(request, 30, self.settings, {"bpm_measured": 120, "bpm_confidence": 0.9})
         self.assertEqual(plan["tempo_ratio"], 1.5)
         self.assertEqual(plan["natural_duration_seconds"], 20)

@@ -38,19 +38,19 @@ export default function PromptTools({ prompt, setPrompt, prepared, disabled = fa
     {/* El principal ya se ve y se quita en el desplegable PRINCIPAL; aquí solo los matices. */}
     {selection.influence_styles.length > 0 && <div className="flex items-center gap-2 flex-wrap" data-style-selection>
       <span className="label">MATICES</span>
-      {selection.influence_styles.map((term) => <button type="button" key={term} onClick={() => remove(term)} className="btn btn-ghost h-7 px-2">MATIZ: {term} ×</button>)}
+      {selection.influence_styles.map((term) => <button type="button" key={term} onClick={() => remove(term)} className="btn btn-ghost btn-xs px-2">MATIZ: {term} ×</button>)}
     </div>}
-    <button type="button" onClick={() => prepared.setSelection((current) => ({ ...current, include_descriptions: !current.include_descriptions }))} className="btn btn-ghost h-7 px-2 self-start" data-description-toggle>
+    <button type="button" onClick={() => prepared.setSelection((current) => ({ ...current, include_descriptions: !current.include_descriptions }))} className="btn btn-ghost btn-xs px-2 self-start" data-description-toggle>
       {selection.include_descriptions ? 'QUITAR DESCRIPCIÓN' : 'AÑADIR DESCRIPCIÓN DEL CATÁLOGO'}
     </button>
     {(prepared.result?.applied_descriptions ?? []).map((description) => <section key={description.label} aria-label={`Descripción aplicada de ${description.label}`} className="border border-[var(--line)] px-2 py-1 min-w-0">
       <p className="label">{DESCRIPTION_APPLIED} · {description.label}</p>
       <StyleDescription description={description} label={description.label} />
     </section>)}
-    {prepared.pending && <p role="status" className="mono text-[10px]">PREPARANDO PROMPT…</p>}
-    {prepared.retrying && <p role="status" className="mono text-[10px]">REINTENTANDO CONEXIÓN PARA PREPARAR EL PROMPT…</p>}
-    {(prepared.result?.warnings ?? []).map((warning) => <p key={warning} className="mono text-[10px] text-[var(--warn)]">{warning}</p>)}
-    {prepared.error && <p role="alert" className="mono text-[10px] st-err">{prepared.error}</p>}
+    {prepared.pending && <p role="status" className="mono text-[11px]">PREPARANDO PROMPT…</p>}
+    {prepared.retrying && <p role="status" className="mono text-[11px]">REINTENTANDO CONEXIÓN PARA PREPARAR EL PROMPT…</p>}
+    {(prepared.result?.warnings ?? []).map((warning) => <p key={warning} className="mono text-[11px] text-[var(--warn)]">{warning}</p>)}
+    {prepared.error && <p role="alert" className="mono text-[11px] st-err">{prepared.error}</p>}
     <details><summary className="label cursor-pointer">SUGERENCIAS OPTATIVAS</summary>
       <div className="flex flex-col gap-2 py-2"><VariantChips prompt={prompt} setPrompt={setPrompt} /></div>
     </details>

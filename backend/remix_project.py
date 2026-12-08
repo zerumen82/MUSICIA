@@ -39,7 +39,8 @@ from pydub import AudioSegment
 from loguru import logger
 
 from audio_analysis import detect_groove, kick_coverage, kick_onset_times
-from mixer_service import MIN_PHASE_SHIFT_MS, MixerService, plan_alignment, run_ffmpeg
+from mixer_service import (MIN_PHASE_SHIFT_MS, MixerService, nearest_octave_bpm,
+                           plan_alignment, run_ffmpeg)
 from music_service import GenerationRequest, MusicEngineError, engine_is_converting
 from prompt_constraints import rules as constraint_rules, validate_explicit_constraints
 from prompt_style import style_caption
@@ -298,6 +299,11 @@ def timeline_plan(request, duration, settings, measured=None) -> dict:
                     and confidence >= config.timeline_min_groove_confidence
                     and limits["min"] <= measured_bpm <= limits["max"]):
                 source_bpm, origin = measured_bpm, "measurement"
+                normalized = nearest_octave_bpm(measured_bpm, request.bpm)
+                if abs(normalized - request.bpm) <= config.tempo_verify_tolerance_bpm:
+                    # La misma rejilla leída a la mitad no es otro tempo: no se
+                    # estira x2 el material por una ambigüedad del detector.
+                    source_bpm, origin = normalized, "measurement_octave"
                 ratio = request.bpm / source_bpm
             else:
                 # El BPM original no se pudo medir con fiabilidad: en lugar de
@@ -361,7 +367,12 @@ def require_measured_tempo(measured, config, stage) -> float:
 
 
 def full_variant_plan(request, source_duration, engine_duration, settings, measured) -> dict:
-    bpm = require_measured_tempo(measured, settings.remix, "en la variante generada")
+    raw_bpm = require_measured_tempo(measured, settings.remix, "en la variante generada")
+    bpm, origin = raw_bpm, "generated_measurement"
+    if request.bpm is not None:
+        normalized = nearest_octave_bpm(raw_bpm, request.bpm)
+        if abs(normalized - request.bpm) <= settings.remix.tempo_verify_tolerance_bpm:
+            bpm, origin = normalized, "generated_measurement_octave"
     scale = engine_duration / source_duration
     effective = request.model_copy(update={
         "scope": "groups", "source_bpm": bpm,
@@ -370,7 +381,7 @@ def full_variant_plan(request, source_duration, engine_duration, settings, measu
     })
     plan = timeline_plan(effective, engine_duration, settings, measured)
     plan.update(source_duration_seconds=source_duration, engine_duration_seconds=engine_duration,
-                source_bpm_origin="generated_measurement", tempo_method="measured_pcm_atempo",
+                source_bpm_origin=origin, tempo_method="measured_pcm_atempo",
                 beat_clock_bpm=None, beat_clock_origin="pending_adjusted_measurement",
                 engine_tempo_method="engine_conditioning", status="resolved",
                 repeat_start=request.repeat_start, repeat_end=request.repeat_end)
@@ -465,7 +476,8 @@ def groups_tempo_ratio(measured_bpm: float, requested_bpm: float, config) -> flo
     tolerance = config.tempo_verify_tolerance_bpm
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(tolerance) or tolerance < 0:
         raise ValueError("La tolerancia de verificación BPM debe ser finita y no negativa")
-    if abs(float(measured_bpm) - float(requested_bpm)) <= tolerance:
+    normalized = nearest_octave_bpm(float(measured_bpm), float(requested_bpm))
+    if abs(normalized - float(requested_bpm)) <= tolerance:
         return None
     return float(requested_bpm) / float(measured_bpm)
 
@@ -889,8 +901,16 @@ def verify_requested_tempo(measured, requested_bpm, config, stage) -> None:
     bpm = require_measured_tempo(measured, config, stage)
     if not math.isfinite(config.tempo_verify_tolerance_bpm) or config.tempo_verify_tolerance_bpm < 0:
         raise ValueError("La tolerancia de verificación BPM debe ser finita y no negativa")
-    if abs(bpm - requested_bpm) > config.tempo_verify_tolerance_bpm:
-        raise ValueError(f"El BPM final medido {bpm:g} no cumple el pedido {requested_bpm:g} "
+    # `octave` es el factor aplicado al medido: "double" -> x2, "half" -> /2.
+    normalized = nearest_octave_bpm(bpm, requested_bpm)
+    octave = None
+    if abs(normalized - bpm) > 1e-9:
+        octave = "double" if normalized > bpm else "half"
+    measured["bpm_normalized"] = round(normalized, 2) if octave else None
+    measured["octave"] = octave
+    if abs(normalized - requested_bpm) > config.tempo_verify_tolerance_bpm:
+        detail = f"{bpm:g}" if octave is None else f"{bpm:g} ({normalized:g} en la octava)"
+        raise ValueError(f"El BPM final medido {detail} no cumple el pedido {requested_bpm:g} "
                          f"(tolerancia {config.tempo_verify_tolerance_bpm:g} BPM)")
 
 
@@ -1112,11 +1132,16 @@ def sequence_preview_request(request, timeline, source, reference, settings) -> 
     return sequence_step_generation(request, first, source, reference, settings)
 
 
-def project_generation(request, source, reference, settings, *, prompt=None) -> GenerationRequest:
+def project_generation(request, source, reference, settings, *, prompt=None,
+                       key_info=None) -> GenerationRequest:
     """Contrato único para el preview y el envío tras preparar el material.
 
     `prompt` entrega un caption ya compuesto (la secuencia compone patrón y
     texto una sola vez); si no se entrega, se traduce el del request.
+
+    `key_info` es la tonalidad medida de la fuente (perfil de Krumhansl). Solo
+    viaja al motor como `key_scale` si la estimación es fiable; si no, no se
+    inventa ni se deja que el motor herede una tonalidad sin declarar.
     """
     config = settings.remix
     if request.cover_strength is None:
@@ -1141,10 +1166,11 @@ def project_generation(request, source, reference, settings, *, prompt=None) -> 
         elif voice_action == "remove":
             instrumental = True
             lyrics = None
+    key_scale = (key_info or {}).get("key") if (key_info or {}).get("confident") else None
     return GenerationRequest(
         prompt=(prompt if prompt is not None else style_for_engine(request.prompt, settings)),
         constraint_prompt=style_caption(request.prompt),
-        lyrics=lyrics, instrumental=instrumental,
+        lyrics=lyrics, instrumental=instrumental, key_scale=key_scale,
         task_type="repaint" if request.scope == "region" else "cover", source_path=str(source),
         reference_path=str(reference) if reference else None,
         duration_seconds=None, bpm=request.bpm, seed=request.seed,
@@ -1160,16 +1186,25 @@ def project_generation(request, source, reference, settings, *, prompt=None) -> 
         guidance_scale=request.guidance_scale,
         inference_steps=request.inference_steps,
         use_format=request.use_format,
-        batch_size=request.batch_size,
+        # Una copia por defecto en todo remix (2026-12-07). El lote 2 solo
+        # si el usuario lo pide en avanzado; antes salían dos variantes sin
+        # avisar en canción completa, tramo y por pistas.
+        batch_size=(settings.generation.remix_batch_size
+                    if request.batch_size is None else request.batch_size),
     )
 
 
 class RemixProjectRuntime:
     def __init__(self, app, music, settings, remix_jobs, separate_jobs, find_audio,
                  busy, remember, public_job, event, save, unique_output, safe_name,
-                 carry_ficha, measure_bpm, now, cancelled, lifecycle=None):
+                 carry_ficha, measure_bpm, now, cancelled, lifecycle=None,
+                 measure_key=None):
         self.music, self.settings = music, settings
         self.lifecycle = lifecycle
+        # Tonalidad medida de la fuente (full/region/groups). Es un callback
+        # async porque comparte caché con el preview: medir dos veces podría
+        # enviar al motor una tonalidad distinta de la que se enseñó.
+        self.measure_key = measure_key
         self.remix_jobs, self.separate_jobs = remix_jobs, separate_jobs
         self.find_audio, self.busy = find_audio, busy
         self.remember, self.public_job, self.event, self.save = remember, public_job, event, save
@@ -1210,7 +1245,7 @@ class RemixProjectRuntime:
                 "repaint_mode": remix.repaint_mode, "repaint_strength": remix.repaint_strength,
                 "repaint_wav_crossfade_sec": remix.repaint_wav_crossfade_sec,
                 "repaint_latent_crossfade_frames": remix.repaint_latent_crossfade_frames,
-                "batch_size": generation.batch_size,
+                "batch_size": generation.remix_batch_size,
                 "transition_seconds": remix.timeline_transition_seconds,
                 "guidance_scale": generation.guidance_by_model.get(generation.remix_model, generation.guidance_scale),
                 "inference_steps": generation.steps_by_model.get(generation.remix_model, generation.inference_steps),
@@ -1272,7 +1307,8 @@ class RemixProjectRuntime:
                 "source": source.name, "prompt": prompt, "error": None, "events": [],
                 "started": time.monotonic(), "created_at": self.now()}
 
-    def prepare(self, request, source, reference, duration, measured=None) -> dict:
+    def prepare(self, request, source, reference, duration, measured=None,
+                key_info=None) -> dict:
         validate_project(request, duration, self.settings)
         timeline = timeline_plan(request, duration, self.settings, measured)
         engine_timeline = timeline["method"] in {"continue_bed", "pending_generated_timeline"}
@@ -1287,10 +1323,17 @@ class RemixProjectRuntime:
             elif request.scope == "groups" and (request.patterns or {}).get("drums") is not None:
                 composed = sequence_step_caption(request.prompt or "", (request.patterns or {})["drums"],
                                                 self.settings)
-                generation_request = project_generation(request, source, reference, self.settings, prompt=composed)
+                generation_request = project_generation(request, source, reference, self.settings,
+                                                       prompt=composed, key_info=key_info)
             else:
-                generation_request = project_generation(request, source, reference, self.settings)
+                generation_request = project_generation(request, source, reference, self.settings,
+                                                       key_info=key_info)
             result = self.music.preview(generation_request)
+            if request.scope in {"full", "region", "groups"}:
+                # `music.preview` marca `request` porque el campo viaja en el
+                # contrato; la procedencia real es la medición de la fuente.
+                result["provenance"]["key_scale"] = (
+                    "source_analysis" if generation_request.key_scale else "not_detected")
             # El prompt en inglés que recibirá el motor (tras style_for_engine).
             result["effective_prompt"] = generation_request.prompt
             for key, field_name in {
@@ -1343,11 +1386,18 @@ class RemixProjectRuntime:
                          for group, action in (request.groups or {}).items() if action != "remove"},
             "separation_required": request.scope == "groups",
             "engine_required": transform or continues,
+            "source_key": key_info,
             "timeline": timeline,
             "preserved_groups_processing": "common_pcm_tempo" if request.scope == "groups" else None,
             "export": {"format": "mp3", "bitrate": config.export_bitrate,
                        "sample_rate": config.sample_rate, "peak_limit_dbfs": config.peak_limit_dbfs},
         }
+        if transform and request.scope in {"full", "region", "groups"} and getattr(self, "measure_key", None) is not None:
+            if not (key_info or {}).get("confident"):
+                reason = f" ({key_info.get('error')})" if isinstance(key_info, dict) and key_info.get("error") else ""
+                result["warnings"].append(
+                    f"No se midió una tonalidad fiable en la fuente{reason}: la base elige la suya "
+                    "(no se envía key_scale).")
         stems_complete = bool(request.stems) and all(
             group in (request.stems or {}) for group in (request.groups or {})
             if (request.groups or {}).get(group) in ("keep", "transform"))
@@ -1449,8 +1499,12 @@ class RemixProjectRuntime:
             measured = (await asyncio.to_thread(self.measure_bpm, source)
                         if (request.scope == "groups" and request.bpm is not None
                             and request.source_bpm is None) or request.scope == "sequence" else None)
+            measured_key = None
+            measure_key = getattr(self, "measure_key", None)
+            if request.scope in {"full", "region", "groups"} and measure_key is not None:
+                measured_key = await measure_key(source)
             prepared = await asyncio.to_thread(
-                self.prepare, request, source, reference, duration, measured)
+                self.prepare, request, source, reference, duration, measured, measured_key)
             if digest != await asyncio.to_thread(source_digest, source):
                 raise ValueError("La fuente cambió durante la vista previa; vuelve a seleccionar el audio")
             prepared["operations"]["source_digest"] = digest
@@ -1477,7 +1531,8 @@ class RemixProjectRuntime:
         job["duration_seconds"] = duration
         job.update(effective_parameters=prepared["effective_parameters"],
                    provenance=prepared["provenance"], warnings=prepared["warnings"],
-                   operations=prepared["operations"], pending_material=prepared["pending_material"])
+                   operations=prepared["operations"], pending_material=prepared["pending_material"],
+                   source_key=prepared["operations"].get("source_key"))
         if request.scope == "sequence":
             job["steps"] = [dict(segment, status="pending" if segment.get("enabled") else "kept",
                                  engine_task_id=None, duration_seconds=None, warning=None)
@@ -1539,7 +1594,8 @@ class RemixProjectRuntime:
                                           draw, config):
         """Pide una sola muestra nueva y archiva la que no se pudo comprobar."""
         generation = await asyncio.to_thread(
-            project_generation, request, engine_source, reference, self.settings)
+            project_generation, request, engine_source, reference, self.settings,
+            key_info=job.get("source_key"))
         seed_max = config.parameters["seed"]["max"]
         batch = (self.settings.generation.batch_size if request.batch_size is None else request.batch_size)
         seed = replacement_request_seed(request.seed, batch, draw, seed_max)
@@ -1644,7 +1700,7 @@ class RemixProjectRuntime:
             processing.update(input_path=str(state["path"]), output_path=str(adjusted))
             post = await asyncio.to_thread(required_measured_tempo, adjusted)
             verify_requested_tempo(post, request.bpm, config, "después del ajuste DSP")
-            plan.update(beat_clock_bpm=post["bpm_measured"],
+            plan.update(beat_clock_bpm=post.get("bpm_normalized") or post["bpm_measured"],
                         beat_clock_origin="adjusted_audio_measurement")
             state["plan"] = plan
             state["processing"] = processing
@@ -1786,6 +1842,7 @@ class RemixProjectRuntime:
                 generation = sequence_step_generation(
                     request, segment, current, reference, self.settings, position=position)
                 job["effective_parameters"] = self.music.build_payload(generation)
+                entry["effective_prompt"] = generation.prompt
                 job["provenance"]["src_audio_path"] = "source" if position == 0 else "previous_step"
 
                 def update(status, entry=entry):
@@ -1877,6 +1934,7 @@ class RemixProjectRuntime:
         generation = sequence_focus_generation(
             request, segment, material, reference, self.settings, position=position)
         job["effective_parameters"] = self.music.build_payload(generation)
+        entry["effective_prompt"] = generation.prompt
         job.setdefault("provenance", {})["src_audio_path"] = f"separated_{focus}_segment"
 
         def update(status):
@@ -2057,6 +2115,9 @@ class RemixProjectRuntime:
                 job["source_digest"] = digest
                 plan = job["operations"]["timeline"]
                 natural_duration = plan["natural_duration_seconds"] or duration
+                # Texto efectivo que recibió el motor para esta tanda: la ficha
+                # no puede decir «sin prompt» cuando sí se envió uno.
+                variant_effective_prompt = request.prompt
                 engine_source = source
                 if recovered is not None:
                     _generated, originals = recovered
@@ -2156,6 +2217,10 @@ class RemixProjectRuntime:
                         job, request, work, source, plan, config, reference)
                     generated.append((path, track))
                     job["steps"] = steps_info
+                    variant_effective_prompt = next(
+                        (entry["effective_prompt"] for entry in reversed(steps_info)
+                         if entry.get("effective_prompt")),
+                        request.prompt)
                 elif request.scope != "groups" or targets:
                     task = "repaint" if request.scope == "region" else "cover"
                     self.event(job, f"Transformando el audio original con {task}")
@@ -2163,11 +2228,14 @@ class RemixProjectRuntime:
                     if _group_pattern is not None:
                         _composed = sequence_step_caption(request.prompt or "", _group_pattern, self.settings)
                         generation = await asyncio.to_thread(
-                            project_generation, request, engine_source, reference, self.settings, prompt=_composed)
+                            project_generation, request, engine_source, reference, self.settings,
+                            prompt=_composed, key_info=job.get("source_key"))
                     else:
                         generation = await asyncio.to_thread(
-                            project_generation, request, engine_source, reference, self.settings)
+                            project_generation, request, engine_source, reference, self.settings,
+                            key_info=job.get("source_key"))
                     job["effective_parameters"] = self.music.build_payload(generation)
+                    variant_effective_prompt = generation.prompt
                     if request.scope == "groups":
                         job["provenance"]["src_audio_path"] = "derived_material"
                     job["pending_material"] = ([item for item in job["pending_material"]
@@ -2562,6 +2630,7 @@ class RemixProjectRuntime:
                                                           config, self.settings)
                         self.cancelled(job)
                     variant = {"file_name": None, "intermediate_path": str(timeline),
+                               "effective_prompt": variant_effective_prompt,
                                "seed": track.seed if track else None,
                                "seed_origin": track.seed_origin if track else "not_applicable",
                                "engine_metas": track.metas if track else {},
@@ -2586,7 +2655,8 @@ class RemixProjectRuntime:
                                           "groove_replacements": groove_replacements,
                                           "kick_replacements": kick_replacements,
                                           "replacement_parameters": replacement_parameters}
-                    ficha = dict(prompt=request.prompt, project=request.model_dump(mode="json"),
+                    ficha = dict(prompt=request.prompt, effective_prompt=variant_effective_prompt,
+                                 project=request.model_dump(mode="json"),
                                  effective_parameters=job.get("effective_parameters"),
                                  source_analysis=job.get("source_analysis"), source_digest=digest,
                                  mastering=mastering, duration_seconds=final_seconds, bpm=request.bpm,

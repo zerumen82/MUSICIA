@@ -1,26 +1,30 @@
+"""Corrige etiquetas y textos del catálogo de estilos de Musicia.
+
+Herramienta de mantenimiento: no hace nada al importarse. Se ejecuta a mano:
+
+    python backend/fix_encoding.py
+"""
+from __future__ import annotations
+
 import json
+from pathlib import Path
 
-# Cargar el archivo actual
-with open('style_catalog.json', 'r', encoding='utf-8') as f:
-    catalog = json.load(f)
+CATALOG_PATH = Path(__file__).resolve().with_name("style_catalog.json")
 
-# Corregir los nombres que están mal
-for mod in catalog['modifiers']:
-    label = mod['label']
-    text = mod['text']
-    
-    # Corregir Baterías
-    if 'Bater' in label and 'protagonistas' in label:
-        mod['label'] = 'Baterías protagonistas'
-        mod['text'] = 'con las baterías como protagonistas'
-    
-    # Corregir Armonías
-    if 'Armon' in label and 'coros' in label:
-        mod['label'] = 'Armonías y coros'
-        mod['text'] = 'con armonías y coros de fondo'
 
-# Guardar
-with open('style_catalog.json', 'w', encoding='utf-8') as f:
-    json.dump(catalog, f, indent=2, ensure_ascii=False)
+def fix_catalog(path: Path = CATALOG_PATH) -> None:
+    catalog = json.loads(path.read_text(encoding="utf-8"))
+    for mod in catalog["modifiers"]:
+        label = mod["label"]
+        if "Bater" in label and "protagonistas" in label:
+            mod["label"] = "Baterías protagonistas"
+            mod["text"] = "con las baterías como protagonistas"
+        if "Armon" in label and "coros" in label:
+            mod["label"] = "Armonías y coros"
+            mod["text"] = "con armonías y coros de fondo"
+    path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Catálogo corregido: {path}")
 
-print('Archivo corregido')
+
+if __name__ == "__main__":
+    fix_catalog()

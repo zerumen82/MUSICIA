@@ -47,7 +47,7 @@ export default function RemixRegionEditor({
         <span className="label">ESCUCHAR TRAMO</span>
         <audio controls preload="none" src={`${originalUrl}#t=${Number(region.start) || 0},${Number(region.end ?? duration)}`} className="player w-full" />
       </div>}
-      {capabilities?.limitations?.repaint_normalization && <Fold title={SECTIONS.limit.title} why={SECTIONS.limit.why}><p className="mono text-[10px] text-[var(--faint)] py-2">{capabilities.limitations.repaint_normalization}</p></Fold>}
+      {capabilities?.limitations?.repaint_normalization && <Fold title={SECTIONS.limit.title} why={SECTIONS.limit.why}><p className="mono text-[11px] text-[var(--faint)] py-2">{capabilities.limitations.repaint_normalization}</p></Fold>}
     </div>
   );
 }

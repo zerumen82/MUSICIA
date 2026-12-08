@@ -16,7 +16,16 @@ from pathlib import Path
 
 # Catálogo de sugerencias fuera del código. Las claves completas o regex
 # permiten buscar entradas; nunca autorizan una expansión del caption.
-_CATALOG = json.loads((Path(__file__).resolve().parent / "style_catalog.json").read_text(encoding="utf-8"))
+_CATALOG_PATH = Path(__file__).resolve().parent / "style_catalog.json"
+try:
+    _CATALOG = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
+except (OSError, ValueError) as _catalog_error:  # ausente, ilegible o JSON roto
+    # Error explícito y accionable al arrancar: sin catálogo no hay plantillas
+    # ni regex de matching, y fingir un catálogo vacío reventaría más tarde.
+    raise RuntimeError(
+        f"No se pudo cargar el catálogo de estilos en {_CATALOG_PATH}: {_catalog_error}. "
+        "Restaura el fichero (está en el repositorio) antes de arrancar la API."
+    ) from _catalog_error
 
 
 def _freeze(rule: dict) -> dict:

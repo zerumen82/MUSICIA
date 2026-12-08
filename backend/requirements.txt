@@ -1,12 +1,15 @@
-fastapi
-uvicorn
-pydub
-python-multipart
-aiofiles
-loguru
-httpx
-lingua-language-detector
+fastapi==0.128.0
+uvicorn==0.40.0
+pydub==0.25.1
+python-multipart==0.0.21
+aiofiles==25.1.0
+loguru==0.7.3
+httpx==0.28.1
+lingua-language-detector==2.1.1
 numpy>=2.2.6,<3
+
+# Versiones fijadas a las verificadas en backend/venv (2026-12-06): una
+# instalación nueva no debe traer otra mayor que rompa contratos sin avisar.
 
 # El traductor de estilo (NLLB) NO se instala aquí: corre en el Python del
 # motor, vendor/ACE-Step-1.5, porque ese entorno ya tiene torch.

@@ -49,7 +49,15 @@ def _vocab() -> tuple[list[str], list[str]]:
         return [], []
     with _LOCK:
         if mtime != _CACHE["mtime"]:
-            text = VOCAB_PATH.read_text(encoding="utf-8")
+            try:
+                text = VOCAB_PATH.read_text(encoding="utf-8")
+            except OSError:
+                # El fichero cambió entre stat() y read_text(): se responde
+                # con lo que hubiera, sin convertir un borrado en un 500.
+                if not _WARNED:
+                    logger.warning(f"Glosario: el vocabulario desapareció al leerlo ({VOCAB_PATH})")
+                    _WARNED = True
+                return _CACHE["items"], _CACHE["lower"]
             items = [line.strip() for line in text.splitlines() if line.strip()]
             _CACHE.update(mtime=mtime, items=items, lower=[item.lower() for item in items])
             logger.info(f"Glosario cargado: {len(items)} géneros de {VOCAB_PATH.name}")

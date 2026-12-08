@@ -29,8 +29,8 @@ class EnginePythonConfigTest(unittest.TestCase):
 
         self.assertEqual(launch["python_path"], settings.acestep.python_path)
         self.assertEqual(launch["lifecycle"], {
-            "start_timeout_seconds": 300,
-            "stop_timeout_seconds": 15,
+            "start_timeout_seconds": int(settings.acestep.lifecycle_start_timeout_seconds),
+            "stop_timeout_seconds": int(settings.acestep.lifecycle_stop_timeout_seconds),
         })
         self.assertEqual(launch["environment"], {
             "ACESTEP_CONFIG_PATH": settings.generation.model,

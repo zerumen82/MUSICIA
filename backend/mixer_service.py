@@ -21,15 +21,23 @@ from loguru import logger
 from pydub import AudioSegment
 
 from audio_analysis import ANALYSIS_RATE, detect_groove
+from config import get_settings
 
+# Una sola fuente de verdad: los valores viven en config.py (AppSettings.mixer)
+# y aquí solo se leen al importar. Los nombres se mantienen porque main.py y
+# los tests los importan de este módulo.
+_MIXER = get_settings().mixer
 # Objetivo de sonoridad: -14 LUFS es el estándar de streaming (Spotify/Apple).
-TARGET_LUFS = -14.0
-MP3_BITRATE = "192k"
+TARGET_LUFS = _MIXER.target_lufs
+MP3_BITRATE = _MIXER.mp3_bitrate
 # True peak máximo para que nada sature al exportar.
-TARGET_TP = -1.0
+TARGET_TP = _MIXER.target_true_peak_dbtp
 # Margen para que el codificador MP3 no pase del límite: el true peak
 # medido del MP3 suele quedar ~0,1 dB por encima del objetivo de loudnorm.
-LOUDNORM_TP = TARGET_TP - 0.1
+LOUDNORM_TP = TARGET_TP - _MIXER.loudnorm_true_peak_margin_db
+# Corrección del guard cuando el MP3 ya superó el techo: se atenúa algo más
+# que el residuo medido para que la recodificación no vuelva a pasarse.
+PEAK_GUARD_MARGIN = _MIXER.peak_guard_margin_db
 # Rango que acepta `loudnorm` para reutilizar la primera medición
 # (`ffmpeg -h filter=loudnorm`). Un intermedio por encima del fondo de escala
 # mide input_i > 0 y el silencio mide -inf: el filtro rechaza esa opción con
@@ -45,13 +53,11 @@ LOUDNORM_MEASURED_RANGES = {
 MAX_PEAK_PASSES = 2
 # Desfasos por debajo de esto son ruido de medición: no se tocan.
 MIN_PHASE_SHIFT_MS = 5.0
-# Confianza mínima del groove para fiarse y alinear. Por debajo, el tempo es
-# basura (p. ej. una voz sola sin bateria) y alinear DESTRUYE la pista.
-MIN_GROOVE_CONFIDENCE = 0.12
-# Rango de tempo en el que tiene sentido cuadrar: fuera de él ya no es
-# "cuadrar la bateria", es destrozar el audio.
-MIN_TEMPO_RATIO = 0.8
-MAX_TEMPO_RATIO = 1.25
+# Confianza mínima del groove y rango de tempo: en config.py (MixerSettings).
+MIN_GROOVE_CONFIDENCE = _MIXER.min_groove_confidence
+MIN_TEMPO_RATIO = _MIXER.min_tempo_ratio
+MAX_TEMPO_RATIO = _MIXER.max_tempo_ratio
+OCTAVE_MATCH_TOLERANCE = _MIXER.octave_match_tolerance
 
 
 def stems_peeled_from_transformed_bed(actions: dict[str, str], vocal_id: str = "vocals") -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -108,6 +114,45 @@ def _atempo_chain(ratio: float) -> str:
         remaining /= 2.0
     filters.append(f"atempo={remaining:.6f}")
     return ",".join(filters)
+
+
+def octave_relation(
+    base_bpm: float, vocal_bpm: float, tolerance: float = OCTAVE_MATCH_TOLERANCE
+) -> str | None:
+    """Si la voz se midió a la mitad o al doble del pulso de la base, lo dice.
+
+    Dos detectores pueden fijar la misma rejilla en octavas distintas (caso real
+    2026-12-08: base 160,00 bpm y voz separada 79,47). Entonces el cociente cae
+    fuera del rango seguro y `plan_alignment` rechaza estirar, aunque no hay
+    nada que estirar. Devuelve "half" (la voz quedó a la mitad), "double" (al
+    doble) o None. No altera ninguna medida: solo clasifica la relación.
+    """
+    for value in (base_bpm, vocal_bpm, tolerance):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or value <= 0:
+            raise ValueError("El BPM y la tolerancia de octava deben ser números positivos")
+    ratio = float(base_bpm) / float(vocal_bpm)
+    if abs(ratio / 2.0 - 1.0) <= tolerance:
+        return "half"
+    if abs(ratio * 2.0 - 1.0) <= tolerance:
+        return "double"
+    return None
+
+
+def nearest_octave_bpm(bpm: float, target_bpm: float) -> float:
+    """BPM medido llevado a la octava (x1, x2, /2) más cercana al objetivo.
+
+    Solo corrige la ambigüedad de octava que pueden fijar dos detectores sobre
+    la misma rejilla; no convierte relaciones arbitrarias. El llamador decide
+    si la diferencia resultante cabe en su tolerancia.
+    """
+    for value in (bpm, target_bpm):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or value <= 0:
+            raise ValueError("El BPM y el objetivo deben ser números positivos")
+    raw = float(bpm)
+    target = float(target_bpm)
+    return min((raw, raw * 2.0, raw / 2.0), key=lambda value: abs(value - target))
 
 
 def plan_alignment(base_groove: dict, vocal_groove: dict) -> dict | None:
@@ -185,7 +230,7 @@ def measure_loudness(path: Path) -> dict:
     """
     proc = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
-         "-af", "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json", "-f", "null", "-"],
+         "-af", f"loudnorm=I={TARGET_LUFS:g}:TP={TARGET_TP:g}:LRA=11:print_format=json", "-f", "null", "-"],
         capture_output=True, text=True, errors="replace",
     )
     block: list[str] = []
@@ -242,7 +287,10 @@ def master_peak_guard(
                 return info, applied
             if attempt == MAX_PEAK_PASSES:
                 break
-            applied = round(applied + gain, 4)
+            # `gain` ya es negativo (el pico supera el techo). Se suma el
+            # margen declarado para que el MP3 recodificado quede por debajo
+            # y no se pierda el trabajo por un residuo de centésimas.
+            applied = round(applied + gain - PEAK_GUARD_MARGIN, 4)
             render(f"{master},volume={applied}dB")
             info = measure_loudness(out)
         raise RuntimeError(
@@ -308,10 +356,40 @@ def force_tempo(source: Path, out: Path, factor: float) -> dict:
         raise ValueError("El factor de tempo debe estar entre 0,05 y 8")
     run_ffmpeg(
         ["-i", str(source), "-af", _atempo_chain(factor), "-c:a", "libmp3lame",
-         "-b:a", "192k", "-f", "mp3", str(out)],
+         "-b:a", MP3_BITRATE, "-f", "mp3", str(out)],
         out,
     )
     return {"file_name": out.name, "tempo_factor": round(factor, 4)}
+
+
+def pitch_shift(source: Path, out: Path, semitones: float, sample_rate: int) -> dict:
+    """Desplaza el tono SIN cambiar la duración ni el tempo.
+
+    `asetrate` cambia velocidad y tono a la vez; el `atempo` inverso devuelve
+    la duración. Se fuerza primero el sample rate para que asetrate no dependa
+    del formato del stem. Solo tiene sentido para desplazamientos pequeños:
+    el llamador decide el límite.
+    """
+    if not math.isfinite(semitones) or abs(semitones) < 0.01:
+        raise ValueError("El desplazamiento de tono debe ser distinto de cero")
+    if abs(semitones) > 12:
+        raise ValueError("El desplazamiento de tono máximo es de 12 semitonos")
+    factor = 2.0 ** (float(semitones) / 12.0)
+    chain = (
+        f"aresample={int(sample_rate)},asetrate={int(sample_rate) * factor:.6f},"
+        f"aresample={int(sample_rate)},atempo={1.0 / factor:.6f}"
+    )
+    run_ffmpeg(
+        ["-i", str(source), "-af", chain, "-c:a", "pcm_s16le", "-f", "wav", str(out)],
+        out,
+    )
+    return {
+        "file_name": out.name,
+        "semitones": round(float(semitones), 2),
+        "factor": round(factor, 6),
+        "filters": chain,
+        "pitch_preserved_tempo": True,
+    }
 
 
 def bars_duration_seconds(bpm: float, bars: int, beats_per_bar: int) -> float:
@@ -501,7 +579,7 @@ def make_loop(source: Path, out: Path, seconds: float, start_seconds: float = 0.
         args += ["-ss", f"{start_seconds:.3f}"]
     args += [
         "-t", f"{seconds:.3f}", "-c:a", "libmp3lame",
-        "-b:a", "192k", "-f", "mp3", str(out),
+        "-b:a", MP3_BITRATE, "-f", "mp3", str(out),
     ]
     run_ffmpeg(args, out)
     return {
@@ -563,7 +641,7 @@ def crossfade(tracks: list[Path], out: Path, fade_seconds: float = 4.0) -> dict:
 
     run_ffmpeg(
         [*args, "-filter_complex", ";".join(filters), "-map", "[out]",
-         "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", str(out)],
+         "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, "-f", "mp3", str(out)],
         out,
     )
     if left:
@@ -1256,7 +1334,7 @@ class MixerService:
             run_ffmpeg(
                 ["-i", str(base), "-i", str(vocal),
                  "-filter_complex", ";".join(chain), "-map", master,
-                 "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", str(target)],
+                 "-c:a", "libmp3lame", "-b:a", MP3_BITRATE, "-f", "mp3", str(target)],
                 target,
             )
 

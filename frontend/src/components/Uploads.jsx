@@ -211,7 +211,7 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
         {/* Cabecera + zona de subida */}
         <div className="flex items-center gap-4">
           <h2 className="h-title text-[20px]">AUDIO PROPIO</h2>
-          <button onClick={refresh} className="btn btn-ghost h-8 px-3 ml-auto"><RefreshCw size={12} /> ACTUALIZAR</button>
+          <button onClick={refresh} className="btn btn-ghost btn-sm px-3 ml-auto"><RefreshCw size={12} /> ACTUALIZAR</button>
         </div>
 
         <div
@@ -245,14 +245,14 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
               <span className="text-[13.5px] text-[var(--muted)] text-center px-4">
                 {lastAnalysis
                   ? 'Remix: otro .mp3 o .wav'
-                  : <>Arrastra un <b className="text-zinc-300">.mp3</b> o <b className="text-zinc-300">.wav</b> aquí, o haz clic (máx. 50 MB)</>}
+                  : <>Arrastra un <b className="text-zinc-300">.mp3</b> o <b className="text-zinc-300">.wav</b> aquí, o haz clic</>}
               </span>
             </>
           )}
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 text-red-300 mono text-[11px] py-2 border-y border-[rgba(255,92,92,0.35)]">
+          <div role="alert" className="flex items-center gap-2 text-red-300 mono text-[11px] py-2 border-y border-[rgba(255,92,92,0.35)]">
             <AlertTriangle size={14} /> {error}
           </div>
         )}
@@ -267,7 +267,7 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
               <span>loudness <b className="text-[var(--acc)]">{lastAnalysis.analysis.mean_loudness_dbfs} dBFS</b></span>
             </div>
             <details data-new-backing>
-              <summary className="label cursor-pointer">ACOMPAÑAMIENTO NUEVO</summary>
+              <summary className="label cursor-pointer">ACOMPAÑAMIENTO NUEVO · CREAR BASE CON IA</summary>
               <RemixIAPanel fileName={lastAnalysis.file_name} sourceKind="upload" sourceDuration={lastAnalysis.analysis.duration_seconds}
                 createBacking onLaunch={runAIGeneration} generating={generating} jobNote={remixState?.job ? remixState.note : null} />
             </details>
@@ -276,8 +276,8 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
               <div className="border-t border-[var(--line)] pt-3 flex items-center gap-3">
                 <Play size={13} className="text-[var(--acc)]" fill="currentColor" />
                 <span className="mono text-[11px] text-[var(--acc)]">REMIX LISTO: {remixState.file_name} ({remixState.duration_seconds}s)</span>
-                <a href={api.audioUrl(remixState.file_name)} download className="btn btn-ghost h-7 px-2.5"><Download size={11} /></a>
-                <span className="mono text-[9.5px] text-[var(--faint)]">disponible también en BIBLIOTECA</span>
+                <a href={api.audioUrl(remixState.file_name)} download className="btn btn-ghost btn-xs px-2.5"><Download size={11} /></a>
+                <span className="mono text-[11px] text-[var(--faint)]">disponible también en BIBLIOTECA</span>
               </div>
             )}
             {remixState?.ok === false && (
@@ -294,17 +294,18 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
 
         {/* ===== Lista de subidas previas ===== */}
         <div className="flex items-center gap-4">
-          <span className="label">REMIX · {items.length}</span>
+          <span className="label">SUBIDAS · {items.length}</span>
         </div>
         {loading && <p className="mono text-[11px] text-[var(--muted)] animate-pulse py-4">CARGANDO…</p>}
         {!loading && items.length === 0 && (
-          <p className="mono text-[10px] text-[var(--faint)] py-4">NINGÚN REMIX AÚN.</p>
+          <p className="mono text-[11px] text-[var(--faint)] py-4">NINGÚN REMIX AÚN.</p>
         )}
         <div className="flex flex-col">
           {items.map((item) => (
             <div key={item.name} className="border-b border-[var(--line)]">
               <div className={`flex items-center gap-4 py-2.5 px-3 -mx-3 hover:bg-[var(--surface-2)] transition-colors ${remixName === item.name ? 'bg-[var(--surface-2)]' : ''}`}>
                 <button onClick={() => setPlaying(playing === item.name ? null : item.name)}
+                  aria-label={`${playing === item.name ? 'Pausar' : 'Reproducir'} ${item.name}`}
                   className={`w-7 h-7 rounded-[3px] flex items-center justify-center shrink-0 border ${playing === item.name ? 'bg-[var(--acc)] border-[var(--acc)]' : 'border-[var(--line-strong)]'}`}>
                   {playing === item.name ? <Pause size={10} className="text-[#0c0f04]" fill="currentColor" />
                     : <Play size={10} className="text-[var(--muted)]" fill="currentColor" />}
@@ -317,16 +318,16 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
                         if (e.key === 'Escape') setRenameName(null);
                       }}
                       className="px-3 py-1.5 text-[12px] mono bg-transparent outline-none border border-[var(--acc-line)] flex-1 min-w-0" />
-                    <button onClick={() => void commitRename(item.name)} className="btn btn-signal h-7 px-2.5 shrink-0">
+                    <button onClick={() => void commitRename(item.name)} className="btn btn-signal btn-xs px-2.5 shrink-0">
                       <Check size={11} /> GUARDAR
                     </button>
-                    <button onClick={() => setRenameName(null)} className="btn btn-ghost h-7 px-2.5 shrink-0">CANCELAR</button>
+                    <button onClick={() => setRenameName(null)} className="btn btn-ghost btn-xs px-2.5 shrink-0">CANCELAR</button>
                   </>
                 ) : (
                   <>
                     <span className="mono text-[11.5px] text-zinc-200 truncate flex-1 min-w-0">{item.name}</span>
                     <button onClick={() => { setRenameValue(item.name.replace(/\.[^.]+$/, '')); setRenameName(item.name); }}
-                      className="btn btn-ghost h-7 px-2 shrink-0" title="Cambiar nombre">
+                      className="btn btn-ghost btn-xs px-2 shrink-0" title="Cambiar nombre">
                       <Pencil size={11} />
                     </button>
                   </>
@@ -336,14 +337,14 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
                     <button
                       type="button"
                       onClick={() => setRemixName(remixName === item.name ? null : item.name)}
-                      className={`btn btn-ghost h-7 px-2.5 shrink-0 ${remixName === item.name ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
+                      className={`btn btn-ghost btn-xs px-2.5 shrink-0 ${remixName === item.name ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
                     >
                       REMIX
                     </button>
                     <button
                       type="button"
                       onClick={() => setWaveName(waveName === item.name ? null : item.name)}
-                      className={`btn btn-ghost h-7 px-2.5 shrink-0 ${waveName === item.name ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
+                      className={`btn btn-ghost btn-xs px-2.5 shrink-0 ${waveName === item.name ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
                       title="Elegir el tramo que se analiza"
                     >
                       ONDA
@@ -352,31 +353,35 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
                       type="button"
                       disabled={identifyBusy}
                       onClick={() => void identifyFile(item.name)}
-                      className="btn btn-ghost h-7 px-2.5 shrink-0"
+                      className="btn btn-ghost btn-xs px-2.5 shrink-0"
                     >
                       {identify[item.name]?.status === 'running' ? <Loader2 size={11} className="animate-spin" /> : null}
-                      {regions[item.name] ? 'IDENTIFY · TRAMO' : 'IDENTIFY'}
+                      {regions[item.name] ? 'IDENTIFICAR · TRAMO' : 'IDENTIFICAR'}
                     </button>
                   </>
                 )}
-                <span className="mono text-[10px] text-[var(--faint)] shrink-0">{fmtBytes(item.size_bytes)}</span>
-                <a href={api.uploadUrl(item.name)} download className="btn btn-ghost h-7 px-2 shrink-0"><Download size={11} /></a>
+                <span className="mono text-[11px] text-[var(--faint)] shrink-0">{fmtBytes(item.size_bytes)}</span>
+                <a href={api.uploadUrl(item.name)} download title="Descargar" aria-label={`Descargar ${item.name}`} className="btn btn-ghost btn-xs px-2 shrink-0"><Download size={11} /></a>
                 {confirmDelete === item.name ? (
                   <>
-                    <button onClick={() => void remove(item.name)} className="btn btn-ghost h-7 px-2 shrink-0 !border-[rgba(255,92,92,0.5)] !text-red-300">SÍ</button>
-                    <button onClick={() => setConfirmDelete(null)} className="btn btn-ghost h-7 px-2 shrink-0">NO</button>
+                    <button onClick={() => void remove(item.name)} className="btn btn-ghost btn-xs px-2 shrink-0 !border-[rgba(255,92,92,0.5)] !text-red-300">SÍ</button>
+                    <button onClick={() => setConfirmDelete(null)} className="btn btn-ghost btn-xs px-2 shrink-0">NO</button>
                   </>
                 ) : (
-                  <button onClick={() => setConfirmDelete(item.name)} className="btn btn-ghost h-7 px-2 shrink-0 hover:!border-[rgba(255,92,92,0.5)] hover:!text-red-300"><Trash2 size={11} /></button>
+                  <button onClick={() => setConfirmDelete(item.name)} title="Borrar" aria-label={`Borrar ${item.name}`} className="btn btn-ghost btn-xs px-2 shrink-0 hover:!border-[rgba(255,92,92,0.5)] hover:!text-red-300"><Trash2 size={11} /></button>
                 )}
               </div>
+              {playing === item.name && (
+                <audio key={playing} controls autoPlay src={api.uploadUrl(item.name)} className="player mb-2"
+                  onEnded={() => setPlaying(null)} />
+              )}
               {waveName === item.name && (
                 <div className="px-3 pb-3 pt-1 flex flex-col gap-1.5">
-                  <p className="mono text-[10px] text-[var(--faint)]">
-                    Arrastra los marcadores y pulsa IDENTIFY: la descripción será de ese tramo. Sin tocar la onda se analiza el tema entero (o su centro si es muy largo).
+                  <p className="mono text-[11px] text-[var(--faint)]">
+                    Arrastra los marcadores y pulsa IDENTIFICAR: la descripción será de ese tramo. Sin tocar la onda se analiza el tema entero (o su centro si es muy largo).
                   </p>
                   {markedRegionReading(regions[item.name]) && (
-                    <p className="mono text-[10px] text-[var(--acc)]" data-region-marked>{markedRegionReading(regions[item.name])}</p>
+                    <p className="mono text-[11px] text-[var(--acc)]" data-region-marked>{markedRegionReading(regions[item.name])}</p>
                   )}
                   <Waveform
                     fileName={item.name}
@@ -397,7 +402,7 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
               {identify[item.name]?.message && (
                 <div className="flex flex-col gap-1 px-3 pb-2">
                 {identify[item.name].scope && (
-                  <p className="mono text-[10px] tracking-[0.05em] text-[var(--acc)]">{identify[item.name].scope}</p>
+                  <p className="mono text-[11px] tracking-[0.05em] text-[var(--acc)]">{identify[item.name].scope}</p>
                 )}
                 <div className="flex items-start gap-2">
                   <p role={identify[item.name].status === 'failed' ? 'alert' : 'status'} className={`mono text-[11px] select-text cursor-text flex-1 ${identify[item.name].status === 'failed' || identify[item.name].message.startsWith('El modelo no') ? 'st-err' : 'text-[var(--acc)]'}`}>{identify[item.name].message}</p>
@@ -408,10 +413,6 @@ export default function Uploads({ onChanged, externalRefresh = 0 }) {
             </div>
           ))}
         </div>
-        {playing && (
-          <audio key={playing} controls autoPlay src={api.uploadUrl(playing)} className="player"
-            onEnded={() => setPlaying(null)} />
-        )}
       </div>
     </div>
   );

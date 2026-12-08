@@ -2,8 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { api, isTransportBlip, PROMPT_PREVIEW_DEBOUNCE_MS, TRANSPORT_ERROR_CLEAR_MS } from '../api';
 import InfoHint from './InfoHint';
 
-/** Muestra el texto efectivo del servidor, sin reescribir los detalles editables. */
-export default function StyleEnglish({ text, empty = '', request = null, why = '' }) {
+/** Muestra el texto efectivo del servidor, sin reescribir los detalles editables.
+ *
+ * Con `source` (el texto escrito por el usuario) se enseña al lado: lo que se
+ * conserva y lo que el preparador añade, en vez de un único texto opaco.
+ */
+export default function StyleEnglish({ text, empty = '', request = null, why = '', source = null }) {
   const trimmed = (text || '').trim();
   const encoded = request == null ? null : JSON.stringify(request);
   const key = encoded ?? trimmed;
@@ -42,7 +46,13 @@ export default function StyleEnglish({ text, empty = '', request = null, why = '
       <span className="label block text-[11px] uppercase tracking-wider">LEÍDO · Lo que recibirá el modelo</span>
       {why && <InfoHint label="Sobre este texto">{why}</InfoHint>}
     </div>
-    <pre className="mono text-[10px] whitespace-pre-wrap break-words p-2 bg-[var(--panel)] border border-[var(--line)] rounded" data-effective-prompt aria-label="Frase que se envía">{shown}</pre>
+    <pre className="mono text-[11px] whitespace-pre-wrap break-words p-2 bg-[var(--panel)] border border-[var(--line)] rounded" data-effective-prompt aria-label="Frase que se envía">{shown}</pre>
+    {source && source.trim() && current?.prompt && source.trim() !== current.prompt.trim() && (
+      <p className="mono text-[11px] text-[var(--faint)]" data-source-prompt>
+        <span className="text-[var(--muted)]">TU TEXTO</span> · {source.trim()} {' '}
+        <span>Se conserva; el modelo recibe además lo añadido (estilo, matices o descripción del catálogo).</span>
+      </p>
+    )}
   </div>;
   return <p className="text-[13px] text-[var(--text)]" data-track-phrase data-effective-prompt aria-label="Frase que se envía" role={current?.error ? 'alert' : 'status'}>
     <span className="text-[var(--muted)]">Se envía: </span>{shown}

@@ -15,6 +15,11 @@ MAX_GAIN_DB = 24.0
 MIN_FADE_MS = 0
 MAX_FADE_MS = 10000
 MIN_DURATION_S = 1.0
+# Rangos del remix DSP por resample: fuera de ellos ya no es «remix», es
+# destrozar el audio (el tempo además compone con el pitch).
+MIN_TEMPO = 0.5
+MAX_TEMPO = 2.0
+MAX_PITCH_SEMITONES = 12.0
 
 
 def process_audio(

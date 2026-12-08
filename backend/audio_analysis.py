@@ -50,6 +50,22 @@ KICK_MIN_GAP_MS = 120.0       # dos bombos seguidos más cerca no son dos
 KICK_TOLERANCE_MS = 80.0      # ventana alrededor de cada tiempo del compás
 KICK_PHASE_STEP_MS = 10       # paso del barrido de fase del compás
 
+# Tonalidad (2026-12-06): perfil de Krumhansl sobre cromagrama espectral.
+# Es una ESTIMACIÓN con confianza declarada; el llamador decide si la usa.
+KEY_ANALYSIS_RATE = 22050     # Hz: resuelve hasta 2 kHz sin aliasing
+KEY_FRAME_SAMPLES = 8192      # ~0,37 s por trama
+KEY_HOP_SAMPLES = 4096        # solape 50 %
+KEY_MIN_HZ = 55.0             # A1: por debajo es ruido/bombo, no tonalidad
+KEY_MAX_HZ = 2000.0           # por encima, el cromagrama se ensucia
+KEY_FLATNESS_MAX = 0.55       # tramas planas (percusión/ruido) fuera
+KEY_MIN_FRAMES = 5            # sin tramas tonales suficientes no hay estimación
+KEY_CONFIDENT_MIN_FRAMES = 20  # menos material tonal no acredita una tonalidad
+KEY_MIN_SECONDS = 3.0         # menos de esto no da una tonalidad estable
+KEY_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+# Perfiles de Krumhansl-Kessler (mayor/menor), la referencia clásica del método.
+KEY_MAJOR_PROFILE = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+KEY_MINOR_PROFILE = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+
 
 def _bass_ratio(samples: list[int], sample_rate: int) -> float:
     """Energía de graves < BASS_CUTOFF_HZ vía diferencia (low-pass por recurrencia simple)."""
@@ -144,6 +160,21 @@ def _select_groove_peak(scores: list[tuple[int, float]], settings) -> tuple[int,
     return chosen
 
 
+def _is_slower_octave(period: float, chosen: float, tolerance: float) -> bool:
+    """True si `period` es 2×, 4×… el período elegido (la misma familia).
+
+    El pliegue de fase compara períodos con distinto número de bins y, en
+    material legato (una voz con notas sostenidas), premia sistemáticamente
+    al período más largo: caben menos ataques por ciclo y el contraste
+    máximo/media sube aunque el pulso sea el rápido. Ese sesgo no puede
+    deshacer la preferencia por la octava rápida sustentada.
+    """
+    if not (math.isfinite(period) and math.isfinite(chosen)) or period <= chosen:
+        return False
+    octaves = round(math.log2(period / chosen))
+    return octaves >= 1 and abs(period - chosen * (2 ** octaves)) <= tolerance
+
+
 def _score_supported_grooves(supported: list[tuple[float, float, float]], settings) -> float:
     """Elige el período cuyo golpe es más nítido entre los de evidencia cercana.
 
@@ -167,7 +198,13 @@ def _score_supported_grooves(supported: list[tuple[float, float, float]], settin
     ranked = [(period, evidence) for period, evidence, _confidence in close]
     chosen = _prefer_supported_octave(ranked, settings)
     chosen_fold = max(confidence for period, _evidence, confidence in close if period == chosen)
-    clearer = [item for item in close if item[2] >= chosen_fold * ratio]
+    # La nitidez solo desempata entre períodos que no son una octava más
+    # lenta del elegido: su pliegue es mayor por construcción, no por pulso
+    # (voz separada de «Chasis», 2026-12-08: 39,74/79,47/158,94 con evidencia
+    # casi idéntica y el plegado coronando al más lento).
+    tolerance = settings.groove_octave_lag_tolerance_frames
+    clearer = [item for item in close if item[2] >= chosen_fold * ratio
+               and not _is_slower_octave(item[0], chosen, tolerance)]
     if not clearer:
         return chosen
     return _prefer_supported_octave(
@@ -298,6 +335,28 @@ def _reject_flat_shoulder(best: float, shoulder: float, settings) -> None:
                          "sobre los tempos vecinos")
 
 
+def _require_onset_shoulder(rms: list[float], period: float, offset: float,
+                            periods: int, settings, original: ValueError) -> None:
+    """Acepta un período con la envolvente en meseta si sus ATAQUES destacan.
+
+    Una voz con notas sostenidas no tiene bombo: su RMS es una meseta y el
+    contraste premia al período más largo. Pero los ataques (subida de
+    energía trama a trama) sí marcan el pulso de la voz. Se repite el mismo
+    contraste sobre el flujo de ataques; si tampoco destaca, el error
+    original sigue siendo el real y se propaga tal cual.
+    """
+    flux = _onset_flux(rms)
+    chosen = _multi_period_evidence(flux, period, periods, settings.groove_smooth_frames)
+    neighbours = max(
+        _multi_period_evidence(flux, period - offset, periods, settings.groove_smooth_frames),
+        _multi_period_evidence(flux, period + offset, periods, settings.groove_smooth_frames),
+    )
+    try:
+        _reject_flat_shoulder(chosen, neighbours, settings)
+    except ValueError:
+        raise original from None
+
+
 def _multi_period_evidence(rms: list[float], period: float, periods: int, width: int) -> float:
     """Misma evidencia de varios períodos que el refinado, en un solo lag."""
     if periods < 1 or width <= 0 or width % 2 == 0:
@@ -421,6 +480,201 @@ def _fold_groove(onset: list[float], period_frames: float, fps: float) -> tuple[
     return phase / fps * 1000, max(0.0, min(1.0, strength))
 
 
+def _band_energy_envelope(samples: np.ndarray, rate: int, low_hz: float, high_hz: float,
+                          frame: int, hop: int, chunk: int = 2048) -> np.ndarray:
+    """Energía de una banda por trama, en un solo barrido vectorizado.
+
+    Se procesa por bloques para no materializar la matriz completa de tramas
+    de una canción de varios minutos.
+    """
+    if len(samples) < frame:
+        return np.zeros(0, dtype=np.float64)
+    window = np.hamming(frame)
+    freqs = np.fft.rfftfreq(frame, 1.0 / rate)
+    band = (freqs >= low_hz) & (freqs < high_hz)
+    if not band.any():
+        raise ValueError(
+            f"La banda {low_hz:g}-{high_hz:g} Hz quedó vacía con tramas de {frame} muestras")
+    frames = np.lib.stride_tricks.sliding_window_view(samples, frame)[::hop]
+    energy = np.empty(len(frames), dtype=np.float64)
+    for start in range(0, len(frames), chunk):
+        block = frames[start:start + chunk]
+        spectra = np.abs(np.fft.rfft(block * window, axis=1)) ** 2
+        energy[start:start + len(block)] = spectra[:, band].sum(axis=1)
+    return energy
+
+
+def _normalized_onset_flux(envelope: np.ndarray) -> np.ndarray:
+    """Subida de energía por trama, normalizada por su percentil 95.
+
+    La normalización permite sumar bandas con energías muy distintas sin que
+    el bombo tape al resto ni al contrario.
+    """
+    flux = np.maximum(np.diff(envelope, prepend=envelope[:1]), 0.0)
+    scale = float(np.percentile(flux, 95)) if flux.size else 0.0
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError("La banda no tiene ataques medibles (energía plana)")
+    return flux / scale
+
+
+def _unbiased_autocorr(series: np.ndarray) -> np.ndarray:
+    """Autocorrelación normalizada y corregida por el número de muestras."""
+    centered = series - float(series.mean())
+    n = len(centered)
+    if n < 2 or not np.any(centered):
+        raise ValueError("No hay ataques suficientes para medir la rejilla")
+    size = 1 << (2 * n - 1).bit_length()
+    spectrum = np.fft.rfft(centered, size)
+    raw = np.fft.irfft(spectrum * np.conj(spectrum), size)[:n]
+    lags = np.arange(n, dtype=np.float64)
+    unbiased = raw / np.maximum(n - lags, 1.0)
+    if unbiased[0] <= 0 or not math.isfinite(float(unbiased[0])):
+        raise ValueError("No hay ataques suficientes para medir la rejilla")
+    return unbiased / unbiased[0]
+
+
+def _autocorr_at(ac: np.ndarray, lag: float) -> float:
+    """Autocorrelación interpolada en un retardo fraccional."""
+    if not math.isfinite(lag) or lag <= 0 or lag >= len(ac) - 1:
+        return 0.0
+    index = int(math.floor(lag))
+    fraction = lag - index
+    return float(ac[index] * (1.0 - fraction) + ac[index + 1] * fraction)
+
+
+def _comb_score(ac: np.ndarray, period: float, harmonics: int) -> float:
+    """Evidencia de un período sumando sus armónicos con peso 1/k.
+
+    Se pondera por la suma de pesos usados para que un candidato lento sin
+    armónicos dentro del audio no gane por tener menos términos.
+    """
+    total = 0.0
+    weight = 0.0
+    for multiple in range(1, harmonics + 1):
+        lag = period * multiple
+        if lag >= len(ac) - 1:
+            break
+        total += _autocorr_at(ac, lag) / multiple
+        weight += 1.0 / multiple
+    return total / weight if weight else 0.0
+
+
+def _tempo_prior(bpm: float, settings) -> float:
+    """Prior log-normal de tempo (en octavas) como en los beat trackers clásicos."""
+    if bpm <= 0:
+        return 0.0
+    octaves = math.log2(bpm / settings.beat_bpm_prior)
+    return math.exp(-0.5 * (octaves / settings.beat_bpm_prior_octaves) ** 2)
+
+
+def detect_beat(path: Path, *, settings=None) -> dict:
+    """Rejilla de golpes de una base real para cuadrar la voz.
+
+    Mide el pulso sobre el flujo de ataques del bombo (40-120 Hz) y del ataque
+    de banda ancha (200-4000 Hz), suma un peine armónico y aplica un prior de
+    tempo. Existe porque la autocorrelación de la envolvente RMS de una base
+    generada densa (pads, reverb) es una meseta y `detect_groove` la rechaza
+    con razón: estirar esa meseta deformaría una variante. Aquí solo se
+    propone una rejilla para mezclar dos pistas; no acredita el BPM pedido.
+
+    Devuelve {bpm, period_ms, phase_ms, confidence, duration_seconds, method}.
+    Lanza ValueError con el motivo real si no hay rejilla fiable.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"No existe el audio: {path}")
+    if settings is None:
+        from config import get_settings
+        settings = get_settings().remix
+    for name in ("beat_analysis_rate", "beat_frame_samples", "beat_hop_samples",
+                 "beat_harmonics", "beat_min_seconds"):
+        value = getattr(settings, name, None)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ValueError(f"Configuración de rejilla inválida: {name}")
+    if settings.beat_frame_samples % 2 or settings.beat_hop_samples <= 0:
+        raise ValueError("Configuración de rejilla inválida: trama/hop")
+    if not 0 <= settings.beat_kick_weight <= 1 or not 0 <= settings.beat_broad_weight <= 1 \
+            or settings.beat_kick_weight + settings.beat_broad_weight <= 0:
+        raise ValueError("Configuración de rejilla inválida: pesos de banda")
+    if not settings.beat_shoulder_ratio > 1 or not 0 < settings.beat_shoulder_fraction < 0.5:
+        raise ValueError("Configuración de rejilla inválida: prominencia")
+    if not 0 < settings.beat_octave_preference_ratio <= 1:
+        raise ValueError("Configuración de rejilla inválida: preferencia de octava")
+
+    rate, frame, hop = settings.beat_analysis_rate, settings.beat_frame_samples, settings.beat_hop_samples
+    with path.open("rb") as stream:
+        audio = AudioSegment.from_file(stream, format=path.suffix.lstrip("."))
+    if len(audio) < settings.beat_min_seconds * 1000:
+        raise ValueError(
+            f"Audio demasiado corto para medir la rejilla "
+            f"(mínimo {settings.beat_min_seconds:g} s)")
+    mono = audio.set_channels(1).set_frame_rate(rate).set_sample_width(2)
+    samples = np.asarray(mono.get_array_of_samples(), dtype=np.float64) / float(1 << 15)
+    if samples.size < frame * 2:
+        raise ValueError("Audio demasiado corto para medir la rejilla")
+
+    kick = _normalized_onset_flux(_band_energy_envelope(
+        samples, rate, settings.beat_kick_low_hz, settings.beat_kick_high_hz, frame, hop))
+    broad = _normalized_onset_flux(_band_energy_envelope(
+        samples, rate, settings.beat_broad_low_hz, settings.beat_broad_high_hz, frame, hop))
+    length = min(len(kick), len(broad))
+    fps = float(rate) / hop
+    if length < fps * settings.beat_min_seconds:
+        raise ValueError("Audio demasiado corto para medir la rejilla")
+    onset = (settings.beat_kick_weight * kick[:length]
+             + settings.beat_broad_weight * broad[:length])
+    ac = _unbiased_autocorr(onset)
+
+    limits = settings.parameters["bpm"]
+    step = float(settings.beat_bpm_step)
+    if not math.isfinite(step) or step <= 0:
+        raise ValueError("Configuración de rejilla inválida: paso de BPM")
+    count = int(round((limits["max"] - limits["min"]) / step)) + 1
+    bpms = [limits["min"] + index * step for index in range(count)]
+    scores = [_comb_score(ac, fps * 60.0 / bpm, int(settings.beat_harmonics))
+              * _tempo_prior(bpm, settings) for bpm in bpms]
+    best_index = max(range(len(scores)), key=lambda index: scores[index])
+    if best_index == 0 or best_index == len(scores) - 1:
+        raise ValueError("La rejilla de golpes es incierta: el máximo está en el borde del rango de BPM")
+    best_bpm, best_score = bpms[best_index], scores[best_index]
+    if best_score <= 0:
+        raise ValueError("La rejilla de golpes es incierta: no hay pulso periódico")
+    # Nunca se cuadra a la mitad: si el doble de tempo sostiene casi la misma
+    # evidencia, se elige el rápido.
+    faster_index = best_index + int(round(best_bpm / step))
+    if 0 < faster_index < len(scores) \
+            and scores[faster_index] >= best_score * settings.beat_octave_preference_ratio:
+        best_index = faster_index
+    best_bpm, best_score = bpms[best_index], scores[best_index]
+
+    shoulder_offset = max(step, best_bpm * settings.beat_shoulder_fraction)
+    shoulder = max(
+        _comb_score(ac, fps * 60.0 / (best_bpm - shoulder_offset), int(settings.beat_harmonics))
+        * _tempo_prior(best_bpm - shoulder_offset, settings),
+        _comb_score(ac, fps * 60.0 / (best_bpm + shoulder_offset), int(settings.beat_harmonics))
+        * _tempo_prior(best_bpm + shoulder_offset, settings),
+    )
+    period_frames = fps * 60.0 / best_bpm
+    periodicity = max(0.0, min(1.0, _autocorr_at(ac, period_frames)))
+    span = settings.beat_shoulder_ratio - 1.0
+    # Un hombro no positivo significa que el pico no tiene competencia en su
+    # vecindad: destaca al máximo. No es un cero.
+    peak = 1.0 if shoulder <= 0 else max(0.0, min(1.0, (best_score / shoulder - 1.0) / span))
+    confidence = round(periodicity * peak, 3)
+    if confidence < settings.beat_min_confidence:
+        raise ValueError(
+            f"La rejilla de golpes es incierta: confianza {confidence:.3f} por debajo del mínimo "
+            f"{settings.beat_min_confidence} (BPM candidato: {best_bpm:.2f})")
+    phase_ms, _strength = _fold_groove(list(onset), period_frames, fps)
+    return {
+        "bpm": round(float(best_bpm), 2),
+        "period_ms": round(60000.0 / float(best_bpm), 1),
+        "phase_ms": round(float(phase_ms), 1),
+        "confidence": confidence,
+        "duration_seconds": round(len(audio) / 1000.0, 2),
+        "method": "beat_tracker",
+    }
+
+
 def detect_groove(path: Path, *, include_periods: bool = False) -> dict:
     """Tempo + fase del golpe: lo que hace que dos pistas encajen.
 
@@ -518,7 +772,13 @@ def detect_groove(path: Path, *, include_periods: bool = False) -> dict:
             _multi_period_evidence(rms, period_frames + shoulder_offset, shoulder_multiples,
                                    config.groove_smooth_frames),
         )
-        _reject_flat_shoulder(chosen_evidence, max(neighbors), config)
+        try:
+            _reject_flat_shoulder(chosen_evidence, max(neighbors), config)
+        except ValueError as flat:
+            # Envolvente legato (voz separada): la meseta del RMS no basta
+            # para rechazar el pulso si los ataques sí lo marcan.
+            _require_onset_shoulder(
+                rms, period_frames, shoulder_offset, shoulder_multiples, config, flat)
     bpm = 60.0 * fps / period_frames
     phase_ms, strength = _fold_groove(onset, period_frames, fps)
     if strength < config.timeline_min_groove_confidence:
@@ -538,6 +798,140 @@ def detect_groove(path: Path, *, include_periods: bool = False) -> dict:
                               "confidence": round(float(confidence), 3)}
                              for period, evidence, confidence in supported]
     return result
+
+
+def detect_key(
+    path: Path,
+    *,
+    max_seconds: float = 90.0,
+    min_correlation: float = 0.45,
+    min_margin: float = 0.08,
+    min_frames: int = KEY_CONFIDENT_MIN_FRAMES,
+) -> dict:
+    """Estima la tonalidad (tónica + modo) de un audio real.
+
+    Devuelve `key` (p. ej. "C minor"), correlación del mejor perfil, margen
+    sobre el segundo y `confident`. La confianza se declara; quien llama
+    decide si manda la tonalidad al motor o se queda sin ella. Lanza
+    ValueError con el motivo real si no hay material tonal suficiente.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"No existe el audio: {path}")
+    with path.open("rb") as stream:
+        audio = AudioSegment.from_file(stream, format=path.suffix.lstrip("."))
+    if len(audio) < KEY_MIN_SECONDS * 1000:
+        raise ValueError(
+            f"Audio demasiado corto para estimar la tonalidad "
+            f"(mínimo {KEY_MIN_SECONDS:g} s)"
+        )
+    if max_seconds > 0:
+        audio = audio[: int(max_seconds * 1000)]
+    mono = audio.set_channels(1).set_frame_rate(KEY_ANALYSIS_RATE).set_sample_width(2)
+    samples = np.asarray(mono.get_array_of_samples(), dtype=np.float32) / 32768.0
+    if samples.size < KEY_FRAME_SAMPLES:
+        raise ValueError("Audio demasiado corto para el cromagrama")
+
+    window = np.hanning(KEY_FRAME_SAMPLES).astype(np.float32)
+    freqs = np.fft.rfftfreq(KEY_FRAME_SAMPLES, 1.0 / KEY_ANALYSIS_RATE)
+    band = (freqs >= KEY_MIN_HZ) & (freqs <= KEY_MAX_HZ)
+    if not band.any():
+        raise ValueError("La banda de análisis tonal quedó vacía")
+    # Nota MIDI (A4 = 69 = 440 Hz); su clase de altura es la nota módulo 12
+    # con C = 0, que es el orden de los perfiles de Krumhansl.
+    midi_notes = np.round(69.0 + 12.0 * np.log2(freqs[band] / 440.0)).astype(int)
+    pitch_classes = midi_notes % 12
+
+    chroma = np.zeros(12, dtype=np.float64)
+    frames = 0
+    for start in range(0, samples.size - KEY_FRAME_SAMPLES + 1, KEY_HOP_SAMPLES):
+        frame = samples[start:start + KEY_FRAME_SAMPLES]
+        if float(np.max(np.abs(frame))) < 1e-4:
+            continue
+        spectrum = np.abs(np.fft.rfft(frame * window))[band]
+        total = float(spectrum.sum())
+        if total <= 0:
+            continue
+        normalized = spectrum / total
+        flatness = float(np.exp(np.mean(np.log(normalized + 1e-12)))
+                         / (np.mean(normalized) + 1e-12))
+        if flatness > KEY_FLATNESS_MAX:
+            continue
+        chroma += np.bincount(pitch_classes, weights=spectrum, minlength=12)
+        frames += 1
+    if frames < KEY_MIN_FRAMES:
+        raise ValueError(
+            f"No hay tramas tonales suficientes para estimar la tonalidad "
+            f"({frames} de {KEY_MIN_FRAMES})"
+        )
+    if float(chroma.sum()) <= 0:
+        raise ValueError("El cromagrama salió vacío")
+    chroma /= chroma.sum()
+    if float(np.std(chroma)) <= 0:
+        raise ValueError("El cromagrama es plano: no hay tonalidad que estimar")
+
+    scores: list[tuple[float, str, str]] = []
+    for root in range(12):
+        for profile, mode in ((KEY_MAJOR_PROFILE, "major"), (KEY_MINOR_PROFILE, "minor")):
+            correlation = float(np.corrcoef(chroma, np.roll(profile, root))[0, 1])
+            if math.isfinite(correlation):
+                scores.append((correlation, KEY_NAMES[root], mode))
+    if len(scores) < 2:
+        raise ValueError("No se pudo correlacionar el cromagrama con ningún perfil")
+    scores.sort(key=lambda item: item[0], reverse=True)
+    best, second = scores[0], scores[1]
+    margin = best[0] - second[0]
+    return {
+        "key": f"{best[1]} {best[2]}",
+        "tonic": best[1],
+        "mode": best[2],
+        "correlation": round(best[0], 3),
+        "margin": round(margin, 3),
+        "confidence": round(margin, 3),
+        "confident": bool(
+            best[0] >= min_correlation and margin >= min_margin and frames >= min_frames
+        ),
+        "frames": frames,
+        "method": "chroma_krumhansl",
+    }
+
+
+KEY_PITCH_CLASSES = {
+    "C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4, "FB": 4,
+    "F": 5, "E#": 5, "F#": 6, "GB": 6, "G": 7, "G#": 8, "AB": 8, "A": 9,
+    "A#": 10, "BB": 10, "B": 11, "CB": 11,
+}
+
+
+def key_pitch_class(tonic: str) -> int | None:
+    """Clase de altura (C=0) de una tónica escrita con sostenidos o bemoles."""
+    return KEY_PITCH_CLASSES.get((tonic or "").strip().upper())
+
+
+def key_relation(source: dict | None, base: dict | None) -> dict:
+    """Relación tonal entre la fuente (voz) y la base generada.
+
+    Devuelve `compatible` (misma tonalidad o relativas mayor/menor), `relation`
+    y `semitones`: lo que hay que desplazar la VOZ para que suene en la
+    tonalidad de la base (0 si ya encaja). `semitones` elige el camino corto
+    (−6..+5) y es None si falta una tónica reconocible.
+    """
+    if not source or not base:
+        return {"compatible": None, "relation": "unknown", "semitones": None}
+    source_pc = key_pitch_class(source.get("tonic"))
+    base_pc = key_pitch_class(base.get("tonic"))
+    source_mode = str(source.get("mode") or "").lower()
+    base_mode = str(base.get("mode") or "").lower()
+    if source_pc is None or base_pc is None or not source_mode or not base_mode:
+        return {"compatible": None, "relation": "unknown", "semitones": None}
+    if source_pc == base_pc and source_mode == base_mode:
+        return {"compatible": True, "relation": "same", "semitones": 0}
+    # Relativa: la tónica mayor está 3 semitonos por encima de la menor.
+    relative = ((base_pc - source_pc) % 12 == 3 and source_mode == "minor" and base_mode == "major") \
+        or ((source_pc - base_pc) % 12 == 3 and source_mode == "major" and base_mode == "minor")
+    if relative:
+        return {"compatible": True, "relation": "relative", "semitones": 0}
+    shift = ((base_pc - source_pc + 6) % 12) - 6
+    return {"compatible": False, "relation": "different", "semitones": shift}
 
 
 def _autocorr_scores(onset: list[float], fps: float, bpm_min: float, bpm_max: float) -> list[tuple[int, float]]:

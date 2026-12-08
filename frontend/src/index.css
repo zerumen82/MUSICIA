@@ -35,6 +35,10 @@
 
   --mono: 'JetBrains Mono', ui-monospace, monospace;
   --sans: 'Inter', system-ui, sans-serif;
+
+  /* Escala tipográfica mínima (ver .text-micro / .text-mono-info) */
+  --fs-micro: 10px;   /* etiquetas y datos mínimos */
+  --fs-info: 11px;    /* notas, avisos y datos mono informativos */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
@@ -137,6 +141,15 @@ textarea, input { user-select: text; }
 /* El alto y el relleno por defecto ceden a h-* y px-* de cada botón. */
 @layer components {
   .btn { height: 46px; padding: 0 20px; }
+  /* Tokens de alto: una sola fuente de verdad. Mismos píxeles que las
+     utilidades que sustituyen (h-7/h-8/h-10/h-12), sin cambio visual. */
+  .btn-xs { height: 28px; }  /* acción de fila (h-7) */
+  .btn-sm { height: 32px; }  /* secundaria (h-8) */
+  .btn-md { height: 40px; }  /* primaria (h-10) */
+  .btn-lg { height: 48px; }  /* héroe (h-12) */
+  /* Escala tipográfica mínima: nada por debajo de --fs-micro. */
+  .text-micro { font-size: var(--fs-micro); }
+  .text-mono-info { font-size: var(--fs-info); }
 }
 .btn:hover:not(:disabled) { border-color: var(--acc); background: #1a2a10; color: var(--acc); box-shadow: 0 0 12px rgba(212, 255, 74, 0.15); }
 .btn:active { transform: translateY(1px); }

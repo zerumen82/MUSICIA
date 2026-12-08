@@ -55,7 +55,7 @@ class AcestepSettings:
     # El motor trae 600 s. Con SFT, 50 pasos y batch 2, un original de 81 s
     # llegó al paso 49 y la UI mostró «sin audio válido» (2026-10-13).
     job_timeout: float = 3600.0
-    lifecycle_start_timeout_seconds: float = 300.0
+    lifecycle_start_timeout_seconds: float = 600.0
     lifecycle_stop_timeout_seconds: float = 15.0
     # Perfil de 8 GB: el servidor REST no debe fijar el DiT en CUDA por
     # sus defaults de arranque; también descarga VAE/texto y LM a CPU.
@@ -94,7 +94,7 @@ class GenerationDefaults:
     # A/B iii.mp3 vs iii-sft.mp3): el turbo no obedece el prompt (guidance 1.0).
     # Dos modelos medidos en esta GPU de 8 GB (spec/02 [M1]): el turbo horneado
     # (rápido, sin CFG) y el sft con CFG de verdad (obedece el prompt).
-    allowed_models: tuple[str, ...] = ("acestep-v15-turbo", "acestep-v15-sft")
+    allowed_models: tuple[str, ...] = ("acestep-v15-turbo", "acestep-v15-sft", "acestep-v15-base")
     # Modelo de las operaciones de remix (REESTILAR, VERSIÓN, TRAMO):
     # son las que tienen que obedecer el prompt. CREAR sigue en `model`.
     remix_model: str = "acestep-v15-sft"
@@ -106,10 +106,10 @@ class GenerationDefaults:
     # se subió de 7.0 el 2026-10-05 a petición de «que el estilo se cumpla»).
     # Si un modelo no está en la tabla, valen inference_steps/guidance_scale.
     steps_by_model: dict[str, int] = field(
-        default_factory=lambda: {"acestep-v15-turbo": 8, "acestep-v15-sft": 50}
+        default_factory=lambda: {"acestep-v15-turbo": 8, "acestep-v15-sft": 50, "acestep-v15-base": 50}
     )
     guidance_by_model: dict[str, float] = field(
-        default_factory=lambda: {"acestep-v15-turbo": 1.0, "acestep-v15-sft": 9.0}
+        default_factory=lambda: {"acestep-v15-turbo": 1.0, "acestep-v15-sft": 9.0, "acestep-v15-base": 7.0}
     )
     lm_model: str = "acestep-5Hz-lm-0.6B"
     lm_backend: str = "pt"
@@ -140,6 +140,30 @@ class GenerationDefaults:
     # El prompt dice "melodías como la original": fuerza alta para que el
     # audio de origen pese más. Solo vale en el camino cover (misma duración).
     remix_cover_strength_like_original: float = 0.5
+    # Conservar voz (2026-12-06): la base ya no es text2music a ciegas; es un
+    # cover de la mezcla original para heredar acordes y melodía. 0,5 deja
+    # cambiar el estilo sin perder la armonía. La fuerza manual del request
+    # manda cuando llega; este es el valor por defecto.
+    vocal_base_cover_strength: float = 0.5
+    # Conservar voz: una sola copia por defecto (petición del usuario,
+    # 2026-12-06). El lote global sigue en 2 para CREAR y los demás remixes;
+    # aquí se evita pagar dos muestras y dos mezclas cuando solo se quiere
+    # una. Las variantes del resto se siguen publicando todas.
+    vocal_base_batch_size: int = 1
+    # Base del modo voz: "prompt" genera text2music solo desde el texto (el
+    # estilo manda; después se mide y se cuadra tempo/tono) y "cover" reestiliza
+    # el instrumental separado (conserva armonía, obedece menos al prompt).
+    # Decisión del usuario 2026-12-07: el prompt manda por defecto.
+    vocal_base_mode: str = "prompt"
+    # Modo voz (spec/02 [R5], decisión 2026-12-08): la base text2music se
+    # mide contra el BPM pedido y, si no obedece (±tempo_verify_tolerance_bpm),
+    # se pide otra toma con semilla nueva. 3 = una base y dos reintentos.
+    vocal_base_tempo_attempts: int = 3
+    # Lote por defecto de CUALQUIER remix sobre una fuente (canción completa,
+    # tramo, por pistas). Una copia por defecto: el usuario pidió no recibir
+    # dos variantes sin pedirlas (2026-12-07). El lote 2 sigue disponible como
+    # opción explícita y en CREAR. Secuencia ya usa 1 por paso.
+    remix_batch_size: int = 1
     max_duration_seconds: float = 600.0
     # [M3] Diferencia mínima (bpm) entre lo pedido y lo medido para que
     # BIBLIOTECA enseñe «pedía X · salió Y». Medido, no de oído.
@@ -165,6 +189,30 @@ class MixerSettings:
     default_output_name: str = "mixed_output.mp3"
     min_gain_db: float = -60.0
     max_gain_db: float = 12.0
+    # Objetivo de sonoridad de mezcla/master: -14 LUFS es el estándar de
+    # streaming y -1 dBTP el techo de pico real que nada debe superar.
+    target_lufs: float = -14.0
+    target_true_peak_dbtp: float = -1.0
+    # Margen para que el codificador MP3 no pase del límite de pico.
+    loudnorm_true_peak_margin_db: float = 0.5
+    # Si el MP3 final aún supera el límite, la corrección no se queda a 0,01
+    # dB del techo: el codificador puede volver a subirlo al recodificar.
+    # Se atenúa este margen adicional y se vuelve a medir. Evita tirar una
+    # generación entera por un residuo de 0,05 dB (caso real 2026-12-07).
+    peak_guard_margin_db: float = 0.1
+    mp3_bitrate: str = "192k"
+    # Confianza mínima del groove para fiarse y alinear. Por debajo, el tempo
+    # es basura (p. ej. una voz sola sin batería) y alinear DESTRUYE la pista.
+    min_groove_confidence: float = 0.12
+    # Rango de tempo en el que tiene sentido cuadrar: fuera de él ya no es
+    # «cuadrar la batería», es destrozar el audio.
+    min_tempo_ratio: float = 0.8
+    max_tempo_ratio: float = 1.25
+    # Cuando dos detectores miden el mismo pulso en octavas distintas (la voz
+    # separada a 79,47 y la base a 160,00), el cociente cae fuera del rango
+    # seguro y el cuadre se rechaza sin motivo: no hay nada que estirar.
+    # Se acepta la equivalencia ×2 / ÷2 dentro de esta tolerancia relativa.
+    octave_match_tolerance: float = 0.03
     # LOOP DE 4 COMPASES. Cuatro compases de 4/4 son 16 golpes, desde el primer golpe.
     loop_bars: int = 4
     beats_per_bar: int = 4
@@ -202,6 +250,50 @@ class RemixSettings:
         {"id": "remove", "label": "Quitar"},
     ])
     repaint_modes: list[str] = field(default_factory=lambda: ["conservative", "balanced", "aggressive"])
+    # Tonalidad estimada de la fuente (perfil de Krumhansl). Solo se manda al
+    # motor si el mejor perfil correlaciona y saca margen suficiente al
+    # segundo; si no, se declara «no detectada» en vez de inventarla.
+    key_analysis_seconds: float = 90.0
+    key_min_correlation: float = 0.45
+    key_min_margin: float = 0.08
+    key_min_frames: int = 20
+    # Rejilla de golpes (2026-12-08): segunda medición del tempo de una BASE
+    # generada cuando la autocorrelación de la envolvente RMS es una meseta.
+    # No sustituye a `detect_groove` ni relaja sus guardas: mide el pulso
+    # sobre el flujo de ataques de dos bandas con un peine armónico. Su
+    # resultado solo se usa para cuadrar la voz, nunca para acreditar el BPM
+    # pedido de una variante.
+    beat_analysis_rate: int = 22050
+    beat_frame_samples: int = 1024
+    beat_hop_samples: int = 256
+    beat_kick_low_hz: float = 40.0
+    beat_kick_high_hz: float = 120.0
+    beat_broad_low_hz: float = 200.0
+    beat_broad_high_hz: float = 4000.0
+    # El bombo manda en el pulso; el ataque de banda ancha desempata cuando no
+    # hay bombo (pads, guitarra, caja).
+    beat_kick_weight: float = 0.6
+    beat_broad_weight: float = 0.4
+    # Armónicos que suma el peine: 1/1, 1/2, 1/3, 1/4 de la evidencia.
+    beat_harmonics: int = 4
+    beat_bpm_step: float = 0.25
+    # Prior de tempo en octavas (Ellis 2007): ni el pulso de semicorcheas ni
+    # el compás son el pulso por defecto. No consulta el BPM pedido.
+    beat_bpm_prior: float = 120.0
+    beat_bpm_prior_octaves: float = 0.9
+    # Si el doble de tempo sostiene casi la misma evidencia se elige el más
+    # rápido: cuadrar a la mitad desplaza la voz un factor 2. No se baja de
+    # este valor.
+    beat_octave_preference_ratio: float = 0.95
+    # Prominencia del pico sobre los tempos vecinos (± esta fracción).
+    beat_shoulder_fraction: float = 0.06
+    beat_shoulder_ratio: float = 1.15
+    # Confianza mínima para usar la rejilla al cuadrar la voz.
+    beat_min_confidence: float = 0.12
+    beat_min_seconds: float = 8.0
+    # Si la base sale en otra tonalidad, la voz se transpone como máximo
+    # esto: más semitonos empiezan a sonar a procesado y se marca sin tocar.
+    vocal_transpose_max_semitones: int = 2
     # Secuencia de pasos (spec/02 [R20.A]): cuántos pasos se ofrecen por
     # defecto y cuál es el máximo absoluto. El reparto en compases completos
     # exige al menos `sequence_min_bars_per_step` compases por paso.
@@ -242,6 +334,8 @@ class RemixSettings:
     repaint_resolution_max_frames: int = 25
     repaint_resolution_max_wav_seconds: float = 0.05
     sample_rate: int = 48000
+    # Entradas de la caché de mediciones de groove (por ruta y mtime).
+    groove_cache_entries: int = 64
     intermediate_format: str = "wav32"
     export_bitrate: str = "192k"
     peak_limit_dbfs: float = -1.0
@@ -431,6 +525,20 @@ class ProcessLogSettings:
 @dataclass
 class PathsSettings:
     outputs_dir: str = str(BACKEND_DIR / "outputs")
+    # Extensiones que /music/audio/{name} puede servir. Una ficha .ficha.json
+    # vive en el mismo directorio y no debe salir por la ruta de audio.
+    audio_suffixes: list[str] = field(default_factory=lambda: [".mp3", ".wav"])
+
+
+@dataclass
+class UploadSettings:
+    """Límites de las subidas del usuario (/audio/upload)."""
+
+    # 50 MB: suficiente para una canción en WAV corta o cualquier MP3.
+    max_bytes: int = 50 * 1024 * 1024
+    allowed_suffixes: list[str] = field(default_factory=lambda: [".mp3", ".wav"])
+    # Se lee a trozos para no cargar el cuerpo entero antes de comprobar el tope.
+    chunk_bytes: int = 1024 * 1024
 
 
 @dataclass
@@ -455,6 +563,7 @@ class AppSettings:
     style_translation: StyleTranslationSettings = field(default_factory=StyleTranslationSettings)
     process_logs: ProcessLogSettings = field(default_factory=ProcessLogSettings)
     paths: PathsSettings = field(default_factory=PathsSettings)
+    uploads: UploadSettings = field(default_factory=UploadSettings)
 
     @property
     def outputs_dir(self) -> Path:

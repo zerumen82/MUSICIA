@@ -15,8 +15,12 @@ import tempfile
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PATCH_FILE = Path(__file__).with_name("patches") / "acestep_vae_cpu_dtype.patch"
-TARGET_FILE = Path("acestep/core/generation/handler/generate_music_decode.py")
+PATCHES = [
+    (Path(__file__).with_name("patches") / "acestep_vae_cpu_dtype.patch",
+     Path("acestep/core/generation/handler/generate_music_decode.py")),
+    (Path(__file__).with_name("patches") / "acestep_analysis_lm_vram.patch",
+     Path("acestep/api/job_analysis_runtime.py")),
+]
 
 
 def patch_hunks(patch_text: str) -> list[tuple[str, str]]:
@@ -52,12 +56,12 @@ def patch_hunks(patch_text: str) -> list[tuple[str, str]]:
     return hunks
 
 
-def apply_patch(engine_root: Path) -> str:
+def apply_patch(engine_root: Path, patch_file: Path, target_file: Path) -> str:
     """Apply once, leave already patched source untouched, reject unknown source."""
-    target = engine_root / TARGET_FILE
+    target = engine_root / target_file
     original_bytes = target.read_bytes()
     source = original_bytes.decode("utf-8").replace("\r\n", "\n")
-    hunks = patch_hunks(PATCH_FILE.read_text(encoding="utf-8"))
+    hunks = patch_hunks(patch_file.read_text(encoding="utf-8"))
     states = []
     for before, after in hunks:
         if source.count(after) == 1 and source.count(before) == 0:
@@ -92,12 +96,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine-root", type=Path, default=PROJECT_ROOT / "vendor" / "ACE-Step-1.5")
     args = parser.parse_args()
-    try:
-        state = apply_patch(args.engine_root)
-    except (OSError, UnicodeError, ValueError, SyntaxError) as exc:
-        print(f"ACE-Step CPU VAE patch failed: {exc}", file=sys.stderr)
-        return 1
-    print(f"ACE-Step CPU VAE patch: {state}")
+    states = []
+    for patch_file, target_file in PATCHES:
+        try:
+            state = apply_patch(args.engine_root, patch_file, target_file)
+        except (OSError, UnicodeError, ValueError, SyntaxError) as exc:
+            print(f"ACE-Step patch failed ({patch_file.name}): {exc}", file=sys.stderr)
+            return 1
+        states.append((patch_file.name, state))
+        print(f"ACE-Step patch {patch_file.name}: {state}")
     return 0
 
 

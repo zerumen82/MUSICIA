@@ -57,7 +57,7 @@ El arranque usa directamente el modelo y LM configurados. Los ajustes `acestep.o
 
 ## Verificación
 
-Hay suites backend `backend/test_*.py` (unittest) y frontend `frontend/src/*.test.js` (Node). La auditoría del 2026-10-13 registró lint/build verdes, 164 tests backend y 8 frontend, y la revisión del 2026-10-14, 203 backend y 42 frontend con lint/build verdes; son referencias fechadas, no el cierre de R9/R10.
+Hay suites backend `backend/test_*.py` (unittest) y frontend `frontend/src/*.test.js` (Node, `npm test`). Suite vigente el 2026-12-08: **643 backend (640 PASS/3 omitidos)** y **130 frontend**, lint/build verdes. Las cifras de la auditoría del 2026-10-13 (164 backend y 8 frontend) y de la revisión del 2026-10-14 (203 backend y 42 frontend) son referencias fechadas, no el cierre de R9/R10.
 
 ```powershell
 # Prueba oficial: genera música local y valida el MP3 con ffprobe

@@ -64,7 +64,7 @@ export default function ProcessLogs({ open, onClose }) {
         onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center justify-between gap-3">
           <p className="text-[13px] text-[var(--text)]">Salida y error de la ejecución actual.</p>
-          <button type="button" onClick={onClose} className="btn btn-ghost h-8 px-3">CERRAR</button>
+          <button type="button" onClick={onClose} className="btn btn-ghost btn-sm px-3">CERRAR</button>
         </div>
         {error && <p role="alert" className="mono text-[11px] st-err">{error}</p>}
         {streams.map((stream) => (
@@ -73,7 +73,7 @@ export default function ProcessLogs({ open, onClose }) {
               <span className="label">{LABELS[stream.id] || stream.id}</span>
               {stream.present && stream.text && (
                 <button type="button" onClick={() => copiar(stream.id, stream.text)}
-                  className="btn btn-ghost h-6 px-2 text-[10px]">
+                  className="btn btn-ghost h-6 px-2 text-[11px]">
                   {copied.has(stream.id) ? 'COPIADO' : 'COPIAR'}
                 </button>
               )}

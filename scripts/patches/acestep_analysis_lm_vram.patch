@@ -1,0 +1,60 @@
+--- a/acestep/api/job_analysis_runtime.py
++++ b/acestep/api/job_analysis_runtime.py
+@@ -2,8 +2,37 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import os
++import torch
+ from typing import Any, Optional
++
++
++@contextlib.contextmanager
++def _free_vram_for_vae(llm_handler):
++    """Move the LM to CPU while the VAE is encoded on the GPU."""
++    moved = False
++    try:
++        llm = getattr(llm_handler, "llm", None)
++        if llm is not None:
++            try:
++                param = next(iter(llm.parameters()), None)
++            except (StopIteration, RuntimeError):
++                param = None
++            if param is not None and getattr(param.device, "type", "") == "cuda":
++                llm_handler.llm = llm.to("cpu")
++                moved = True
++                if torch.cuda.is_available():
++                    torch.cuda.empty_cache()
++        yield
++    finally:
++        if moved:
++            try:
++                llm_handler.llm = llm_handler.llm.to(llm_handler.device).to(llm_handler.dtype)
++                if torch.cuda.is_available():
++                    torch.cuda.empty_cache()
++            except Exception:
++                pass
+ 
+ 
+ def maybe_handle_analysis_only_modes(
+@@ -21,7 +50,8 @@
+         if not params.src_audio:
+             raise ValueError("extract_codes_only requires src_audio_path to be set.")
+         store.update_progress_text(job_id, "Extracting Audio Codes...")
+-        audio_codes = dit_handler.convert_src_audio_to_codes(params.src_audio)
++        with _free_vram_for_vae(llm_handler):
++            audio_codes = dit_handler.convert_src_audio_to_codes(params.src_audio)
+         if not audio_codes or audio_codes.startswith("\u274c"):
+             raise RuntimeError(f"Audio extraction failed: {audio_codes}")
+         return {
+@@ -35,7 +65,8 @@
+ 
+     if req.full_analysis_only:
+         store.update_progress_text(job_id, "Starting Deep Analysis...")
+-        audio_codes = dit_handler.convert_src_audio_to_codes(params.src_audio)
++        with _free_vram_for_vae(llm_handler):
++            audio_codes = dit_handler.convert_src_audio_to_codes(params.src_audio)
+         if not audio_codes or audio_codes.startswith("\u274c"):
+             raise RuntimeError(f"Audio encoding failed: {audio_codes}")
+ 

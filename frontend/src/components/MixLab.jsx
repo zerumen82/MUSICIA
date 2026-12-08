@@ -230,7 +230,7 @@ export default function MixLab({ externalRefresh = 0 }) {
 
           <SelectBox disabled={busy} options={ALIGN_OPTIONS} value={align} onChange={setAlign} clearable={false} />
           <button disabled={busy} onClick={() => setNormalize((v) => !v)}
-            className={`btn btn-ghost h-8 px-2.5 gap-1.5 ${normalize ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
+            className={`btn btn-ghost btn-sm px-2.5 gap-1.5 ${normalize ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
             title="Normaliza el volumen final a -14 LUFS con pico máximo -1 dBTP">
             {normalize ? <Check size={12} /> : null} -14 LUFS
           </button>
@@ -244,7 +244,7 @@ export default function MixLab({ externalRefresh = 0 }) {
         {/* Segunda línea: acciones de estudio */}
         <div className="flex items-center gap-3 flex-wrap">
           <button onClick={doSeparate} disabled={!base || busy || !separator?.available}
-            className="btn btn-ghost h-8 px-3 gap-1.5"
+            className="btn btn-ghost btn-sm px-3 gap-1.5"
             title={separator?.available
               ? 'Separa la voz de la base con el motor local (1-3 min la primera vez)'
               : 'Motor de separación no instalado: no se puede extraer'}>
@@ -252,16 +252,16 @@ export default function MixLab({ externalRefresh = 0 }) {
               : <><Scissors size={12} /> EXTRAER VOCES DE LA BASE</>}
           </button>
           {separator?.available && (
-            <span className="mono text-[10px] text-[var(--faint)]">
+            <span className="mono text-[11px] text-[var(--faint)]">
               separación lista ({separator.device === 'cuda' ? 'GPU' : 'CPU'})
             </span>
           )}
           {stems && (
-            <span className="mono text-[10px] text-[var(--acc)]">
+            <span className="mono text-[11px] text-[var(--acc)]">
               ya tienes: {stems.vocals} + {stems.base}
             </span>
           )}
-          {planning && <span className="mono text-[10px] text-[var(--faint)]">midiendo el groove…</span>}
+          {planning && <span className="mono text-[11px] text-[var(--faint)]">midiendo el groove…</span>}
         </div>
 
         {/* CROSSFADE: marca 2+ pistas y las funde (estilo DJ) */}
@@ -270,19 +270,19 @@ export default function MixLab({ externalRefresh = 0 }) {
           <div className="flex flex-wrap gap-2 flex-1 min-w-0 max-h-28 overflow-y-auto">
             {trackList.map((item) => (
               <button disabled={busy} key={item.id} onClick={() => toggleFadeTrack(item.id)}
-                className={`btn btn-ghost h-7 px-2 min-w-0 max-w-full ${fadeTracks.includes(item.id) ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
+                className={`btn btn-ghost btn-xs px-2 min-w-0 max-w-full ${fadeTracks.includes(item.id) ? '!border-[var(--acc-line)] !text-[var(--text)]' : ''}`}
                 title={item.title}>
                 <span className="mono text-[10.5px] truncate">{item.label}</span>
               </button>
             ))}
           </div>
           <button onClick={doCrossfade} disabled={fadeTracks.length < 2 || busy}
-            className="btn btn-signal h-8 px-4 ml-auto">
+            className="btn btn-signal btn-sm px-4 ml-auto">
             {fading ? <><Loader2 size={13} className="animate-spin" /> FUNDIENDO…</>
               : <><Play size={12} /> FUNDIR {fadeTracks.length || ''}</>}
           </button>
-          <span className="mono text-[10px] text-[var(--faint)] basis-full">Iguala el tempo solo si el ajuste es pequeño. Si no, la pista se queda a su tempo.</span>
-          {fadeNote && <span className="mono text-[10px] text-[var(--muted)] basis-full">{fadeNote}</span>}
+          <span className="mono text-[11px] text-[var(--faint)] basis-full">Iguala el tempo solo si el ajuste es pequeño. Si no, la pista se queda a su tempo.</span>
+          {fadeNote && <span className="mono text-[11px] text-[var(--muted)] basis-full">{fadeNote}</span>}
         </div>
 
         {/* Lo que se va a hacer (transparencia antes de mezclar) */}
@@ -293,13 +293,13 @@ export default function MixLab({ externalRefresh = 0 }) {
                 <span className="label">{arrange ? 'SE COLOCAN LOS TROZOS' : align === 'si' ? 'SE VA A CUADRAR ASÍ' : 'NO SE CUADRA'}</span>
                 <p className="mono text-[10.5px] text-[var(--muted)] leading-relaxed">{planNote}</p>
                 {arrange && (
-                  <p className="mono text-[10px] text-[var(--faint)] mt-1">
+                  <p className="mono text-[11px] text-[var(--faint)] mt-1">
                     {arrange.pieces} trozos · voz {Math.round(arrange.vocal_seconds)} s · base {Math.round(arrange.base_seconds)} s ·
                     {' '}de {arrange.first_at} s a {arrange.last_at} s
                   </p>
                 )}
                 {plan && !arrange && (
-                  <p className="mono text-[10px] text-[var(--faint)] mt-1">
+                  <p className="mono text-[11px] text-[var(--faint)] mt-1">
                     tempo ×{plan.tempo_ratio.toFixed(3)} · desfase {plan.delay_ms > 0 ? '+' : ''}{plan.delay_ms} ms ·
                     {' '}compás {plan.period_ms} ms · seguridad groove {Math.round((plan.base_confidence ?? 0) * 100)}%
                   </p>
@@ -314,7 +314,7 @@ export default function MixLab({ externalRefresh = 0 }) {
               <Layers size={16} className="text-[var(--acc)]" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="mono text-[10px] tracking-[0.12em] text-[var(--acc)] mb-1.5">MEZCLA LISTA · {result}</p>
+              <p className="mono text-[11px] tracking-[0.12em] text-[var(--acc)] mb-1.5">MEZCLA LISTA · {result}</p>
               <audio key={result} controls autoPlay src={api.audioUrl(result)} className="player" />
             </div>
             <a href={api.audioUrl(result)} download className="btn btn-ghost h-9 px-3 shrink-0"><Download size={13} /> MP3</a>

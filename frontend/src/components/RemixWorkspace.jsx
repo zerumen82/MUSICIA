@@ -10,6 +10,7 @@ import { measuredRemixBpm, remixGroupsNeedStyle, remixMinimumDurationLabel, remi
 import { defaultSequenceSteps, sequencePayloadSteps, sequencePreparationError, sequencePreviewState, sequenceStepsPending, sequenceValidation } from '../remix_sequence';
 import { patternPayload, patternSummary } from '../remix_pattern';
 import { MATERIAL_ENTRY_NOTE, materialOriginLabel } from '../remix_material';
+import { executedSummary as executedSummaryRows, tempoReading, variantIdentityRows, variantPromptRows } from '../remix_report';
 import RemixPanel from './RemixPanel';
 import RemixRegionEditor from './RemixRegionEditor';
 import RemixScopeSelector from './RemixScopeSelector';
@@ -677,15 +678,23 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
   const sourceTempoControls = ({ label, uncertain }) => <>
     <div className="flex items-center gap-3 flex-wrap">
       <label className="label">BPM ORIGINAL <input aria-label={label} type="number" min={(bounds('source_bpm') ?? bounds('bpm'))?.min} max={(bounds('source_bpm') ?? bounds('bpm'))?.max} step="any" value={sourceBpm} disabled={busy} placeholder="Detección automática" onChange={(event) => setSourceTempo({ sourceKey, value: event.target.value, origin: 'manual' })} className={`${field} w-44`} /></label>
-      <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void measureSourceTempo()} className="btn btn-ghost h-8 px-3">{grooveBusy ? 'MIDIENDO…' : 'MEDIR BPM ORIGINAL'}</button>
+      <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void measureSourceTempo()} className="btn btn-ghost btn-sm px-3">{grooveBusy ? 'MIDIENDO…' : 'MEDIR BPM ORIGINAL'}</button>
     </div>
     {grooveBusy && <p role="status" className="text-[13px] text-[var(--muted)]">Midiendo el tempo del original con DSP local…</p>}
     {groove && <p className="text-[13px] text-[var(--muted)]" data-source-tempo-measurement>{Number(groove.bpm) > 0 ? `Medido: ${Number(groove.bpm).toFixed(1)} BPM.` : 'No se pudo determinar el tempo.'} {Number.isFinite(Number(groove.confidence)) ? `Confianza: ${(Number(groove.confidence) * 100).toFixed(0)}%. ` : ''}{measuredRemixBpm(groove, capabilities) != null ? 'Puedes corregirlo en BPM ORIGINAL.' : uncertain}</p>}
     {grooveError && <p role="alert" className="text-[13px] st-err">Medición del BPM original: {grooveError}</p>}
-    {sourceBpm !== '' && <p className="mono text-[10px] text-[var(--faint)]">{sourceBpmOrigin === 'manual' ? 'BPM original revisado manualmente.' : 'BPM original precargado de la medición automática.'}</p>}
+    {sourceBpm !== '' && <p className="mono text-[11px] text-[var(--faint)]">{sourceBpmOrigin === 'manual' ? 'BPM original revisado manualmente.' : 'BPM original precargado de la medición automática.'}</p>}
   </>;
   const comparisonTracks = useMemo(() => [{ id: 'original', label: 'ORIGINAL', url: originalUrl, duration },
     ...outputs.map((name, index) => ({ id: name, label: `VARIANTE ${String.fromCharCode(65 + index)} · ${name}`, url: api.audioUrl(name) }))], [originalUrl, duration, outputs]);
+  // Qué texto recibió el motor para cada variante: sin esto, dos variantes
+  // seguidas parecen «sin prompt» aunque cada paso tuviera el suyo.
+  const variantPrompts = useMemo(() => variantPromptRows(job, scope), [job, scope]);
+  // Con qué semilla y en qué tonalidad salió cada variante: dos mezclas del
+  // mismo prompt se distinguen por esto, no por el texto enviado.
+  const variantIdentity = useMemo(() => variantIdentityRows(job), [job]);
+  // Resumen legible de lo ejecutado; el JSON completo queda debajo para detalle.
+  const executedSummary = useMemo(() => executedSummaryRows(job), [job]);
 
   const groupRowCtx = {
     actions, setActions, solo, setSolo, trackText, setTrackText,
@@ -700,20 +709,23 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
     workspace.current?.querySelectorAll('audio').forEach((player) => { if (player !== event.target) player.pause(); });
   }}>
     <RemixScopeSelector fileName={fileName} duration={duration} action={action} setAction={setAction} setSolo={setSolo} capabilities={capabilities} busy={busy} grooveBusy={grooveBusy} error={error} scopeWhy={scopeWhy} />
-    {remixing && !advanced && <p className="mono text-[10px] text-[var(--faint)]">Más opciones (voz, referencia tímbrica, semilla, parámetros del motor) están en el desplegable «Avanzado» al final.</p>}
+    {remixing && !advanced && <p className="mono text-[11px] text-[var(--faint)]">Más opciones (voz, referencia tímbrica, semilla, parámetros del motor) están en el desplegable «Avanzado» al final.</p>}
     {remixing && <p className="text-[13px] leading-snug text-[var(--muted)]" data-material-origin-note>{MATERIAL_ENTRY_NOTE}</p>}
+    {remixing && scope === 'groups' && <p className="mono text-[11px] text-[var(--faint)]" data-voice-backing-note>
+      Por pistas rehace o quita partes dentro del original. Si quieres CONSERVAR TU VOZ y poner música nueva debajo, abre «ACOMPAÑAMIENTO NUEVO» en la subida o usa el panel de voz+base en BIBLIOTECA.
+    </p>}
     {remixing && scope === 'region' && <RemixRegionEditor fileName={fileName} sourceKind={sourceKind} region={region} setRegion={setRegion} duration={duration} nudgeStep={nudgeStep} busy={busy} capabilities={capabilities} controls={controls} update={update} range={range} nudgeRegion={nudgeRegion} originalUrl={originalUrl} />}
     {remixing && scope === 'groups' && <div className="flex flex-col gap-2">
       <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={useStems} onChange={(e) => setUseStems(e.target.checked)} disabled={busy} /> Usar stems propios (vocals/drums/bass/other) en vez de separar</label>
       {useStems && <RemixStemPicker groupIds={groupIds} groupLabel={groupLabel} stemFiles={stemFiles} setStemFiles={setStemFiles} references={references} quantize={quantize} setQuantize={setQuantize} busy={busy} />}
-      {!useStems && !groups.length && <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void separate()} className="btn btn-signal h-10 px-4 self-start">SEPARAR PISTAS DEL ORIGINAL</button>}
+      {!useStems && !groups.length && <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void separate()} className="btn btn-signal btn-md px-4 self-start">SEPARAR PISTAS DEL ORIGINAL</button>}
       {analysisStatus && !groups.length && <p role="status" className="text-[13px] text-[var(--muted)]">{analysisStatus} La separación puede empezar igualmente; la clasificación es solo orientativa.</p>}
       {groups.map((group) => <RemixGroupRow key={group.id} group={group} ctx={groupRowCtx} />)}
       {groups.length > 0 && <div className="flex items-center gap-3 flex-wrap">
-        <p className="mono text-[10px] text-[var(--muted)]" data-groups-summary>
+        <p className="mono text-[11px] text-[var(--muted)]" data-groups-summary>
           {Object.values(actions).filter((a) => a === 'transform').length} transformar · {Object.values(actions).filter((a) => a === 'keep').length} conservar · {Object.values(actions).filter((a) => a === 'remove').length} quitar
         </p>
-        <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void separate()} className="btn btn-ghost h-8 px-3">RE-SEPARAR</button>
+        <button type="button" disabled={busy || grooveBusy || !capabilities} onClick={() => void separate()} className="btn btn-ghost btn-sm px-3">RE-SEPARAR</button>
       </div>}
       {remixing && needsStyle && promptsReady && !requestError && scope === 'groups' && <StyleEnglish request={payload}
         why="El modelo recibe un solo texto: el prompt general más una línea por cada pista en «transformar». Se muestra el texto efectivo del servidor. Las pistas no se tratan por separado." />}
@@ -732,10 +744,10 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
         prepared={preparedSequenceByIndex} sent={sequenceSentTexts} job={job} busy={busy} />
       {sequencePreviewError && <p role="alert" className="mono text-[11px] st-err">No se pudo calcular la división de la canción: {sequencePreviewError}</p>}
       {sequencePreparationNote && <p role="alert" className="mono text-[11px] st-err">{sequencePreparationNote}</p>}
-      {sequencePending && <p role="status" className="mono text-[10px] text-[var(--muted)]">PREPARANDO LOS TEXTOS DE LOS PASOS…</p>}
+      {sequencePending && <p role="status" className="mono text-[11px] text-[var(--muted)]">PREPARANDO LOS TEXTOS DE LOS PASOS…</p>}
       {sequenceValidationError && <p role="alert" className="text-[13px] st-err">{sequenceValidationError}</p>}
     </div>}
-    {remixing && needsStyle && promptsReady && !requestError && scope !== 'groups' && scope !== 'sequence' && <StyleEnglish request={payload}
+    {remixing && needsStyle && promptsReady && !requestError && scope !== 'groups' && scope !== 'sequence' && <StyleEnglish request={payload} source={prompt}
       why="Se muestra el texto efectivo del servidor, con la misma petición que se usa al generar. Los parámetros avanzados modifican cómo lo procesa el motor." />}
     {remixing && scope !== 'region' && scope !== 'sequence' && needsCover && range('cover_strength', 'FIDELIDAD AL ORIGINAL')}
     {remixing && scope !== 'sequence' && <label className="flex gap-3 items-center flex-wrap"><span className="label">{scope === 'groups' ? 'BPM COMÚN' : 'BPM'}</span><input aria-label="BPM del remix" type="number" min={bounds('bpm')?.min} max={bounds('bpm')?.max} step="1" value={bpm} disabled={busy} placeholder="Mantener original" onChange={(event) => setBpm(event.target.value)} className={`${field} w-44`} /></label>}
@@ -778,17 +790,17 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
         <input aria-label="Nombre del remix" value={outputName} disabled={busy} onChange={(event) => setOutputName(event.target.value)}
           placeholder={fileName ? `${fileName.replace(/\.[^.]+$/, '')}-remix` : 'Nombre de las variantes'} className={field} />
       </label>
-      <button type="button" onClick={() => void resetForm()} disabled={busy} className="btn btn-ghost h-10 px-3">RESTABLECER</button>
-      <button type="button" onClick={() => void run()} disabled={busy || grooveBusy || !!requestError || !!analysisStatus || !capabilities || (needsStyle && (!promptsReady || (!sentPrompt && scope !== 'sequence')))} className="btn btn-signal h-10 px-5">
+      <button type="button" onClick={() => void resetForm()} disabled={busy} className="btn btn-ghost btn-md px-3">RESTABLECER</button>
+      <button type="button" onClick={() => void run()} disabled={busy || grooveBusy || !!requestError || !!analysisStatus || !capabilities || (needsStyle && (!promptsReady || (!sentPrompt && scope !== 'sequence')))} className="btn btn-signal btn-md px-5">
       {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} {busy ? 'TRABAJANDO…' : 'REMIX'}</button></div>}
     {action === 'voice' && <VoiceBackingPanel fileName={fileName} sourceKind={sourceKind} duration={duration} capabilities={capabilities} busy={busy} onRun={voiceBacking} />}
     {action === 'adjust' && <div className="flex flex-col gap-3">
       <div className="flex gap-2 flex-wrap">
-        <button type="button" disabled={busy} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'half' }))} className="btn btn-ghost h-8 px-3">MEDIO TIEMPO</button>
-        <button type="button" disabled={busy} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'double' }))} className="btn btn-ghost h-8 px-3">DOBLE TIEMPO</button>
+        <button type="button" disabled={busy} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'half' }))} className="btn btn-ghost btn-sm px-3">MEDIO TIEMPO</button>
+        <button type="button" disabled={busy} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'double' }))} className="btn btn-ghost btn-sm px-3">DOBLE TIEMPO</button>
         <label className="label">BPM <input aria-label="BPM del ajuste" type="number" min={bounds('bpm')?.min} max={bounds('bpm')?.max} value={bpm} disabled={busy} placeholder="Tempo" onChange={(event) => setBpm(event.target.value)} className={`${field} w-24`} /></label>
-        <button type="button" disabled={busy || !bpm} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'bpm', bpm: Number(bpm) }))} className="btn btn-ghost h-8 px-3">APLICAR BPM</button>
-        <button type="button" disabled={busy} onClick={() => void local(() => api.makeLoop({ file_name: fileName, source_kind: sourceKind }))} className="btn btn-ghost h-8 px-3">EXPORTAR LOOP</button>
+        <button type="button" disabled={busy || !bpm} onClick={() => void local(() => api.setTempo({ file_name: fileName, source_kind: sourceKind, mode: 'bpm', bpm: Number(bpm) }))} className="btn btn-ghost btn-sm px-3">APLICAR BPM</button>
+        <button type="button" disabled={busy} onClick={() => void local(() => api.makeLoop({ file_name: fileName, source_kind: sourceKind }))} className="btn btn-ghost btn-sm px-3">EXPORTAR LOOP</button>
       </div>
       <RemixPanel fileName={fileName} sourceKind={sourceKind} nudgeStep={nudgeStep} busy={busy} onRun={(params) => local(() => api.remix({ file_name: fileName, source_kind: sourceKind, ...params }))} />
     </div>}
@@ -796,7 +808,7 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
       <Loader2 size={14} className="animate-spin shrink-0" aria-hidden="true" />
       <p className="text-[13px]">{busyLine}</p>
       {scope === 'sequence' && Array.isArray(job?.steps) && (
-        <p className="mono text-[10px] text-[var(--muted)]" data-sequence-progress>
+        <p className="mono text-[11px] text-[var(--muted)]" data-sequence-progress>
           {(() => {
             const running = job.steps.find((s) => s.status === 'running');
             const done = job.steps.filter((s) => s.status === 'done').length;
@@ -811,11 +823,11 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
         <span className="num text-[13px]">{percent}%</span>
       </>}
       {percent == null && busyLine === CONVERTING && <progress className="flex-1 min-w-[120px]" />}
-      {currentJob.current && scope === 'sequence' && <button type="button" onClick={() => void stopSequence()} className="btn btn-signal h-8 px-3">PARAR SECUENCIA</button>}
-      {currentJob.current && <button type="button" onClick={() => void cancel()} className="btn btn-ghost h-8 px-3">CANCELAR</button>}
+      {currentJob.current && scope === 'sequence' && <button type="button" onClick={() => void stopSequence()} className="btn btn-signal btn-sm px-3">PARAR SECUENCIA</button>}
+      {currentJob.current && <button type="button" onClick={() => void cancel()} className="btn btn-ghost btn-sm px-3">CANCELAR</button>}
     </div>}
     {(error || (!spoken && job?.error)) && <p role="alert" className="mono text-[11px] st-err flex gap-2 items-center"><AlertTriangle size={13} />{error || job.error}{scope === 'sequence' && Array.isArray(job?.steps) ? ` (paso ${(job.steps.find((s) => s.status === 'running')?.index ?? job.steps.filter((s) => s.status === 'done').length) + 1})` : ''}</p>}
-    {notice && <p role="status" className="mono text-[10px] text-[var(--muted)]">{notice}</p>}
+    {notice && <p role="status" className="mono text-[11px] text-[var(--muted)]">{notice}</p>}
     {remixing && <Fold title={SECTIONS.advanced.title} why="Timbre, voz, semilla, parámetros del motor y lo detectado en el archivo." onToggle={(event) => setAdvanced(event.currentTarget.open)}>
       <div className="flex flex-col gap-3 border-l border-[var(--line)] pl-3 py-2">
       {needsStyle && <fieldset disabled={busy} className="flex flex-col gap-2 border-0 p-0 min-w-0">
@@ -834,11 +846,12 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
             <span className="label text-[11px]">use_format (LM reescribe el prompt)</span>
           </label>
           {scope !== 'sequence' && <label className="flex flex-col gap-1">
-            <span className="label text-[11px]">Lote (batch)</span>
-            <input aria-label="Lote del remix" type="number" min={bounds('batch_size')?.min} max={bounds('batch_size')?.max} step="1" value={advancedBatch} onChange={(e) => setAdvancedBatch(e.target.value)} className={`${field} w-24`} />
+            <span className="label text-[11px]">Variantes (lote)</span>
+            <input aria-label="Variantes del remix" type="number" min={bounds('batch_size')?.min} max={bounds('batch_size')?.max} step="1" value={advancedBatch} onChange={(e) => setAdvancedBatch(e.target.value)} className={`${field} w-24`} />
+            <span className="mono text-[10px] text-[var(--faint)]">1 = una copia. 2 = dos variantes y el doble de tiempo de GPU.</span>
           </label>}
         </div>
-        {scope === 'sequence' && <p className="mono text-[10px] text-[var(--faint)]">Cada paso genera una variante: el lote es 1.</p>}
+        {scope === 'sequence' && <p className="mono text-[11px] text-[var(--faint)]">Cada paso genera una variante: el lote es 1.</p>}
       </fieldset>}
       <div className="flex items-center gap-3 flex-wrap">
         <label className="label">EL ARCHIVO SUENA A</label>
@@ -847,10 +860,10 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
           {(analysis?.categories ?? capabilities?.source_classifications ?? capabilities?.source_categories ?? []).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           {!(analysis?.categories ?? capabilities?.source_classifications ?? capabilities?.source_categories)?.length && <option value="unknown">Sin determinar</option>}
         </select>
-        <span className="mono text-[10px] text-[var(--faint)]">{classificationOrigin === 'analysis' ? 'Detección del audio' : classificationOrigin === 'manual' ? 'Elección manual' : 'Sin determinar'}</span>
+        <span className="mono text-[11px] text-[var(--faint)]">{classificationOrigin === 'analysis' ? 'Detección del audio' : classificationOrigin === 'manual' ? 'Elección manual' : 'Sin determinar'}</span>
       </div>
-      {analysis?.description && <p className="mono text-[10px] text-[var(--faint)]">{analysis.description}</p>}
-      {analysisError && <p className="mono text-[10px] st-err">Detección no disponible: {analysisError}</p>}
+      {analysis?.description && <p className="mono text-[11px] text-[var(--faint)]">{analysis.description}</p>}
+      {analysisError && <p className="mono text-[11px] st-err">Detección no disponible: {analysisError}</p>}
       {scope !== 'region' && scope !== 'sequence' && needsCover && range('cover_noise_strength', 'VARIACIÓN DEL AUDIO')}
       {needsCover && <label className="flex flex-col gap-1 text-[13px] text-[var(--text)]">Referencia tímbrica <select aria-label="Referencia tímbrica" value={reference} disabled={busy} onChange={(event) => setReference(event.target.value)} className="desk-select">
         <option value="">Sin referencia adicional</option>{references.map((item) => <option key={item.id} value={item.id}>{item.kind === 'upload' ? 'SUBIDA' : 'BIBLIOTECA'} · {item.name}</option>)}</select></label>
@@ -867,19 +880,42 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
     </Fold>}
     {remixing && (!needsStyle || promptsReady) && !requestError && !grooveBusy && (scope !== 'groups' || groups.length > 0) && <EffectivePreview request={payload} loadPreview={api.remixPreview} why={SECTIONS.engine.why} />}
     {remixing && (job?.effective_parameters || job?.result?.metadata || job?.variant_metadata) && <Fold title={SECTIONS.executed.title} why={SECTIONS.executed.why}>
-      {scope === 'sequence' && <p className="mono text-[10px] text-[var(--faint)]">Estos son los parámetros del último paso ejecutado: cada paso es una llamada propia al motor.</p>}
-      <pre className="mono text-[10px] whitespace-pre-wrap break-words py-2">{JSON.stringify({ effective_parameters: job.effective_parameters,
+      {scope === 'sequence' && <p className="mono text-[11px] text-[var(--faint)]">Estos son los parámetros del último paso ejecutado: cada paso es una llamada propia al motor.</p>}
+      {executedSummary.length > 0 && (
+        <p className="mono text-[11px] text-[var(--text)] pb-1" data-executed-summary>
+          {executedSummary.join(' · ')}
+        </p>
+      )}
+      <pre className="mono text-[11px] whitespace-pre-wrap break-words py-2">{JSON.stringify({ effective_parameters: job.effective_parameters,
         material_origin: job.result?.material_origin ?? null,
         steps: job.result?.steps ?? job.steps ?? null,
         variants: (job.result?.metadata ?? job.variant_metadata ?? []).map(({ file_name, seed, seed_origin, timeline, arrangement }) => ({ file_name, seed, seed_origin, timeline, arrangement })),
         provenance: job.provenance, classification: job.result?.source_classification, classification_origin: job.result?.classification_origin,
         source_analysis: job.result?.source_analysis ?? job.source_analysis }, null, 2)}</pre>
-      {(job.warnings ?? []).map((warning, index) => <p key={index} className="mono text-[10px] st-warn">{typeof warning === 'string' ? warning : JSON.stringify(warning)}</p>)}
+      {(job.warnings ?? []).map((warning, index) => <p key={index} className="mono text-[11px] st-warn">{typeof warning === 'string' ? warning : JSON.stringify(warning)}</p>)}
     </Fold>}
     {outputs.length > 0 && <div ref={resultsRef} className="flex flex-col gap-2">
       <p className="text-[13px]">Resultado, al lado del original.</p>
       {materialOriginLabel(job?.result?.material_origin) && <p className="text-[13px] text-[var(--muted)]" data-material-origin>{materialOriginLabel(job?.result?.material_origin)}</p>}
       <AudioComparator tracks={comparisonTracks} interval={scope === 'region' ? region : null} nudgeStep={nudgeStep} />
+      {variantIdentity.length > 0 && <div className="flex flex-col gap-0.5" data-variant-identity>
+        {variantIdentity.map((item) => (
+          <p key={item.label} className="mono text-[11px] text-[var(--muted)]">
+            <span className="text-[var(--acc)]">{item.label}</span>
+            {item.seed != null ? ` · SEMILLA ${item.seed}` : ''}
+            {item.key ? ` · TONALIDAD BASE ${item.key}` : ''}
+          </p>
+        ))}
+      </div>}
+      {variantPrompts.length > 0 && <div className="flex flex-col gap-0.5" data-variant-prompts>
+        {variantPrompts.map((item) => (
+          <p key={item.label} className="mono text-[11px] text-[var(--muted)]">
+            <span className="text-[var(--acc)]">{item.label}</span>
+            {item.text ? ` · ${item.text}` : ''}
+            {tempoReading(item.tempo)}
+          </p>
+        ))}
+      </div>}
     </div>}
   </div>;
 }

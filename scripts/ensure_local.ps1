@@ -241,6 +241,23 @@ function Get-EngineLifecycleStatus {
     return [pscustomobject]@{ state = 'idle' }
 }
 
+function Wait-EngineChildPid([int]$lanzadorPid) {
+    # cmd /c no es el motor: se acredita el intérprete que ejecuta
+    # acestep.api_server entre sus hijos antes de registrar la propiedad.
+    $limite = (Get-Date).AddSeconds(30)
+    do {
+        $hijos = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $lanzadorPid" -ErrorAction SilentlyContinue)
+        foreach ($hijo in $hijos) {
+            if ([IO.Path]::GetFileName([string]$hijo.ExecutablePath) -in @('python.exe', 'pythonw.exe') -and
+                [string]$hijo.CommandLine -like '*-m acestep.api_server*') {
+                return [int]$hijo.ProcessId
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $limite)
+    throw "No se pudo acreditar el PID del motor iniciado (lanzador $lanzadorPid)."
+}
+
 function Start-Servicio([string]$etiqueta, [string]$python, [string[]]$argumentos, [string]$cwd, [string]$salida, [string]$errorLog) {
     if (Test-Path $flag) {
         Write-Output "$etiqueta=hold"
@@ -259,16 +276,24 @@ function Start-Servicio([string]$etiqueta, [string]$python, [string[]]$argumento
             Copy-Item $log "$log.$ts" -Force
         }
     }
-    $proceso = Start-Process -FilePath $python `
-        -ArgumentList $argumentos `
+    # cmd /c interpone un proceso que crea el servicio con su salida ya
+    # redirigida a fichero: el servicio no hereda los handles de quien invoca
+    # este script. Con Start-Process directo, un pipe del invocador
+    # (`start_local.ps1 | tail`) quedaba abierto en el servicio y el lector
+    # nunca recibía su EOF (mismo incidente que documenta main.py:146).
+    $lanzador = Join-Path $logs "servicio-$etiqueta.cmd"
+    $linea = '"' + $python + '" ' + ($argumentos -join ' ') +
+        ' > "' + $salida + '" 2> "' + $errorLog + '"'
+    [System.IO.File]::WriteAllText(
+        $lanzador, "@echo off`r`n$linea`r`n", [System.Text.Encoding]::Default)
+    $proceso = Start-Process -FilePath $env:ComSpec `
+        -ArgumentList '/c', ('"' + $lanzador + '"') `
         -WorkingDirectory $cwd `
-        -RedirectStandardOutput $salida `
-        -RedirectStandardError $errorLog `
         -WindowStyle Hidden -PassThru
     if ($etiqueta -eq 'MOTOR') {
         $script:motorProcesoId = $proceso.Id
         $script:motorIniciado = $true
-        Write-EngineOwner -enginePid $proceso.Id
+        Write-EngineOwner -enginePid (Wait-EngineChildPid $proceso.Id)
     }
     Write-Output "$etiqueta=started"
 }

@@ -55,11 +55,11 @@ export default class ErrorBoundary extends React.Component {
             </pre>
             <button
               onClick={this.reload}
-              className="btn btn-signal mt-5 h-10 px-6"
+              className="btn btn-signal mt-5 btn-md px-6"
             >
               RECARGAR INTERFAZ
             </button>
-            <p className="mono text-[10px] text-[var(--faint)] mt-3">
+            <p className="mono text-[11px] text-[var(--faint)] mt-3">
               Mantén presionada la tecla Ctrl + clic para recargar forzando la caché de Electron
               (si el problema es un bundle obsoleto).
             </p>

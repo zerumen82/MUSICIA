@@ -20,7 +20,7 @@ from scripts import apply_acestep_patches as patcher
 
 ENGINE_ROOT = patcher.PROJECT_ROOT / "vendor" / "ACE-Step-1.5"
 sys.path.insert(0, str(ENGINE_ROOT))
-spec = importlib.util.spec_from_file_location("musicia_vae_decode", ENGINE_ROOT / patcher.TARGET_FILE)
+spec = importlib.util.spec_from_file_location("musicia_vae_decode", ENGINE_ROOT / patcher.PATCHES[0][1])
 decode_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(decode_module)
 
@@ -119,33 +119,33 @@ class CpuVaeContractTests(unittest.TestCase):
 
 class PatchApplicationTests(unittest.TestCase):
     def test_apply_once_original_crlf_and_leave_already_applied_untouched(self):
-        source = (ENGINE_ROOT / patcher.TARGET_FILE).read_text(encoding="utf-8")
-        for before, after in patcher.patch_hunks(patcher.PATCH_FILE.read_text(encoding="utf-8")):
+        source = (ENGINE_ROOT / patcher.PATCHES[0][1]).read_text(encoding="utf-8")
+        for before, after in patcher.patch_hunks((Path(__file__).resolve().parents[1] / "scripts" / "patches" / "acestep_vae_cpu_dtype.patch").read_text(encoding="utf-8")):
             if after in source:
                 source = source.replace(after, before, 1)
         with tempfile.TemporaryDirectory() as folder:
             engine_root = Path(folder)
-            target = engine_root / patcher.TARGET_FILE
+            target = engine_root / patcher.PATCHES[0][1]
             target.parent.mkdir(parents=True)
             target.write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
-            self.assertEqual(patcher.apply_patch(engine_root), "applied")
+            self.assertEqual(patcher.apply_patch(engine_root, patcher.PATCHES[0][0], patcher.PATCHES[0][1]), "applied")
             patched = target.read_bytes()
             self.assertIn(b"\r\n", patched)
             self.assertNotIn(b"\n", patched.replace(b"\r\n", b""))
             modified = target.stat().st_mtime_ns
-            self.assertEqual(patcher.apply_patch(engine_root), "already-applied")
+            self.assertEqual(patcher.apply_patch(engine_root, patcher.PATCHES[0][0], patcher.PATCHES[0][1]), "already-applied")
             self.assertEqual(target.read_bytes(), patched)
             self.assertEqual(target.stat().st_mtime_ns, modified)
 
     def test_unknown_source_is_rejected_without_writing(self):
         with tempfile.TemporaryDirectory() as folder:
             engine_root = Path(folder)
-            target = engine_root / patcher.TARGET_FILE
+            target = engine_root / patcher.PATCHES[0][1]
             target.parent.mkdir(parents=True)
             source = b"# unexpected upstream change\n"
             target.write_bytes(source)
             with self.assertRaisesRegex(ValueError, "Unknown ACE-Step"):
-                patcher.apply_patch(engine_root)
+                patcher.apply_patch(engine_root, patcher.PATCHES[0][0], patcher.PATCHES[0][1])
             self.assertEqual(target.read_bytes(), source)
 
 

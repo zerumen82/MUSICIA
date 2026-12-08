@@ -12,9 +12,9 @@ export default function RemixDrumPattern({
         className={`btn btn-ghost min-h-8 px-2 self-start ${groupPatternEnabled.drums ? '!border-[var(--acc-line)] !text-[var(--acc)]' : ''}`} data-group-pattern-toggle="drums">
         {groupPatternEnabled.drums ? 'EDITAR PATRÓN' : 'PATRÓN DE BATERÍA (OCULTO)'}
       </button>
-      {!groupPatternEnabled.drums && <span className="mono text-[10px] text-[var(--faint)]" data-group-pattern-hint="drums">Oculto y desactivado: no se envía nada hasta abrirlo, marcarlo y activarlo.</span>}
+      {!groupPatternEnabled.drums && <span className="mono text-[11px] text-[var(--faint)]" data-group-pattern-hint="drums">Oculto y desactivado: no se envía nada hasta abrirlo, marcarlo y activarlo.</span>}
       {groupPatternEnabled.drums && <>
-        <span className="mono text-[10px] text-[var(--acc)]" data-group-pattern-active="drums">PATRÓN ACTIVO · {patternSummary(groupPatterns.drums ?? {})}</span>
+        <span className="mono text-[11px] text-[var(--acc)]" data-group-pattern-active="drums">PATRÓN ACTIVO · {patternSummary(groupPatterns.drums ?? {})}</span>
         <button type="button" disabled={busy} onClick={() => setGroupPatternEnabled('drums', false)}
           className="btn btn-ghost min-h-8 px-2 self-start" data-group-pattern-deactivate="drums">DESACTIVAR PATRÓN</button>
       </>}

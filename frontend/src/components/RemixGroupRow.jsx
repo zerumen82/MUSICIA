@@ -18,7 +18,7 @@ export default function RemixGroupRow({ group, ctx }) {
         {(capabilities?.actions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
       <button type="button" disabled={busy} aria-pressed={solo === group.id}
-        onClick={() => setSolo((current) => current === group.id ? null : group.id)} className="btn btn-ghost h-8 px-2">
+        onClick={() => setSolo((current) => current === group.id ? null : group.id)} className="btn btn-ghost btn-sm px-2">
         {solo === group.id ? 'CERRAR SOLO' : 'SOLO'}
       </button>
       {actions[group.id] === 'transform' && <fieldset disabled={busy} className="flex flex-col gap-2 border-0 p-0 min-w-0" style={{ gridColumn: '1 / -1' }}>
