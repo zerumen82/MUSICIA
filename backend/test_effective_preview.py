@@ -255,6 +255,21 @@ class PreviewApiTest(unittest.TestCase):
         self.assertTrue(result["pending_material"])
         self.assertEqual(result["pending_material"][0]["parameter"], "src_audio_path")
 
+    def test_voice_cover_preview_warns_about_stretching_to_requested_bpm(self):
+        # El cover hereda el tempo del audio (medido 2026-12-09: 121 -> ~122
+        # con 160 pedidos): el preview lo declara y avisa del estirado solo
+        # cuando hay medida de la fuente; sin medida no inventa la ratio.
+        with patch.object(main, "_cached_detect_groove",
+                          new=AsyncMock(return_value=({"bpm": 121.0, "duration_seconds": 66.95}, None))):
+            response = self.client.post("/audio/remix/ai/preview", json={
+                "file_name": "original.wav", "source_kind": "output",
+                "prompt": "techno cover con voz", "mode": "voz", "base_mode": "cover",
+                "bpm": 160,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertTrue(any("estir" in w for w in result["warnings"]), result["warnings"])
+
     def test_voice_execution_can_hear_the_separated_instrumental(self):
         stem = self.folder / "original-orig-base.mp3"
         request = main.AiRemixRequest(file_name="original.wav", prompt="Conserva la voz, techno", mode="voz", base_mode="cover")

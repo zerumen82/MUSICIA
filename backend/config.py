@@ -145,6 +145,13 @@ class GenerationDefaults:
     # cambiar el estilo sin perder la armonía. La fuerza manual del request
     # manda cuando llega; este es el valor por defecto.
     vocal_base_cover_strength: float = 0.5
+    # Estirado de la fuente del cover (modo voz + base "cover"): el cover
+    # hereda el tempo del audio (medido 2026-12-09: fuente a 121 BPM -> bases
+    # a ~122 aunque el BPM pedido era 160), así que el instrumental separado
+    # se estira con atempo al BPM pedido antes de enviarlo. La ratio queda
+    # declarada en pasos y en la ficha; un estirado grande suena procesado
+    # y la voz puede quedar marcada sin cuadrar.
+    vocal_base_cover_stretch_max_ratio: float = 1.35
     # Conservar voz: una sola copia por defecto (petición del usuario,
     # 2026-12-06). El lote global sigue en 2 para CREAR y los demás remixes;
     # aquí se evita pagar dos muestras y dos mezclas cuando solo se quiere

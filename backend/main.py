@@ -1603,6 +1603,18 @@ async def _prepare_ai_preview(request: AiRemixRequest):
                 "La base se genera como cover del instrumental separado: conserva acordes "
                 "y melodía para que la voz encaje, y no oye tu voz original."
             )
+            measured_source = float(groove.get("bpm") or 0)
+            target = (int(round(request.bpm)) if request.bpm
+                      else int(round(measured_source)) or None)
+            if target and measured_source > 0:
+                ratio = target / measured_source
+                if abs(ratio - 1.0) > 1e-9:
+                    prepared["warnings"].append(
+                        f"El cover hereda el tempo de su audio: el instrumental separado "
+                        f"se estirará ×{ratio:.3f} ({measured_source:.2f} → {target} bpm) "
+                        "antes de enviarlo. Un estirado grande puede sonar procesado "
+                        "y tu voz puede quedar marcada sin cuadrar."
+                    )
         else:
             prepared["warnings"].append(
                 "La base se genera solo desde el texto: el estilo manda. Después se miden "
@@ -2041,6 +2053,35 @@ async def _modo_conservar_voz(
         step(f"Sin tonalidad fiable{reason}: la base elegirá la suya y se medirá el resultado.")
     base_mode = _vocal_base_mode(request)
     cover_source = settings.outputs_dir / stems["base"] if base_mode == "cover" else None
+    cover_stretch: dict[str, Any] | None = None
+    if base_mode == "cover" and base_bpm and measured_bpm > 0:
+        # El cover hereda el tempo del audio de origen (medido: 121 -> ~122
+        # aunque se pidieran 160): el campo bpm y la caption no lo cambian.
+        # Se estira el instrumental separado con atempo al BPM pedido antes
+        # del cover, dentro del límite configurado, y la ratio se declara.
+        ratio = base_bpm / measured_bpm
+        stretch_limit = settings.generation.vocal_base_cover_stretch_max_ratio
+        if isinstance(stretch_limit, bool) or not isinstance(stretch_limit, (int, float)) \
+                or not 1.0 <= float(stretch_limit):
+            raise MusicEngineError(
+                "vocal_base_cover_stretch_max_ratio debe ser un número ≥ 1")
+        if ratio > float(stretch_limit) or ratio < 1.0 / float(stretch_limit):
+            step(f"Sin estirar la fuente del cover: {ratio:.2f}× desde "
+                 f"{measured_bpm:.2f} bpm queda fuera del límite "
+                 f"±{float(stretch_limit):g}×; la base sale al tempo del "
+                 "instrumental separado y se marca.")
+        elif abs(ratio - 1.0) > 1e-9:
+            stretched = _unique_output_path(
+                _safe_name(f"{stem}-base-tempo{base_bpm}", DEFAULT_STEM), ".mp3")
+            await asyncio.to_thread(force_tempo, cover_source, stretched, ratio)
+            _carry_ficha(cover_source, stretched, "instrumental")
+            cover_source = stretched
+            cover_stretch = {"from_bpm": round(measured_bpm, 2),
+                             "to_bpm": base_bpm, "ratio": round(ratio, 4)}
+            step(f"Instrumental separado estirado ×{ratio:.3f} "
+                 f"({measured_bpm:.2f} → {base_bpm} bpm) antes del cover: "
+                 "el cover hereda el tempo de su audio de origen.")
+            job["vocal_base_cover_stretch"] = cover_stretch
     attempts = _vocal_base_tempo_attempts(settings.generation.vocal_base_tempo_attempts)
     seed_max = int(settings.remix.parameters["seed"]["max"])
     target_bpm = base_bpm
@@ -2191,6 +2232,8 @@ async def _modo_conservar_voz(
             "source_key": (info.get("source_key") or {}).get("key"),
             "base_bpm_measured": (info.get("base_groove") or {}).get("bpm"),
         }
+        if cover_stretch is not None:
+            coherence["cover_source_stretch"] = cover_stretch
         _carry_ficha(source, mixed, "remix", prompt=request.prompt, seed=track.seed,
                      seed_origin=track.seed_origin, effective_parameters=job.get("effective_parameters"),
                      seed_requested=request.seed, provenance=job.get("provenance"),

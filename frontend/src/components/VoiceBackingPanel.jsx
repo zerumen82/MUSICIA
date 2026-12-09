@@ -44,7 +44,7 @@ export default function VoiceBackingPanel({ fileName, sourceKind, duration, capa
       <InfoHint label="Cómo se monta la voz y la base">
         <span className="block">Montaje: 1) se separa tu voz del original; 2) se crea la base y la tonalidad estimada se envía al motor solo si es fiable; 3) tu voz se cuadra con el tempo y la fase MEDIDOS de la base y se mezcla debajo.</span>
         <span className="block"><b>SOLO EL TEXTO</b> (por defecto): la base se genera desde cero con el prompt y el BPM/tono medidos. Es la opción que más obedece al estilo pedido; puede desviarse del original y se mide después.</span>
-        <span className="block"><b>COVER DEL INSTRUMENTAL</b>: la base reestiliza tu instrumental separado. Conserva acordes y melodía, pero el prompt pesa menos.</span>
+        <span className="block"><b>COVER DEL INSTRUMENTAL</b>: la base reestiliza tu instrumental separado. Conserva acordes y melodía, pero el prompt pesa menos. El cover hereda el tempo del audio: si pides otro BPM, el instrumental se estira con atempo al nuevo tempo antes del cover (la ratio queda declarada) y la voz puede quedar marcada si no cuadra.</span>
         <span className="block">La letra no se usa: la voz es tu grabación.</span>
         <span className="block">Si la base cambia de tonalidad, tu voz se transpone al tono de la base hasta 2 semitonos sin cambiar su tempo; si el ajuste es mayor, la variante se publica marcada.</span>
       </InfoHint>

@@ -143,6 +143,39 @@ class CorrectedTermsTest(unittest.TestCase):
         self.assertEqual(correct_translated_terms("doble bombo", once), once)
         self.assertFalse(translation_worker_running())
 
+    def test_measured_bajo_and_bombo_are_corrected_only_with_spanish_source(self):
+        # Medido el 2026-12-09 (NLLB local): «bajo profundo» salía «deep bay»,
+        # «bajo potente» «low potency» y «bombo» a secas «bomb». Sin origen
+        # español no se toca, para no reescribir una caption ya inglesa.
+        self.assertEqual(
+            correct_translated_terms("bajo profundo", "deep bay"), "deep bass")
+        self.assertEqual(
+            correct_translated_terms("bajo profundo", "bass depth"), "deep bass")
+        self.assertEqual(
+            correct_translated_terms("bajo profundo", "under deep"), "deep bass")
+        self.assertEqual(
+            correct_translated_terms("bajo potente", "low potency"), "powerful bass")
+        self.assertEqual(
+            correct_translated_terms("sin bajo", "without under"), "without bass")
+        self.assertEqual(
+            correct_translated_terms("techno con bajo profundo y bombo potente",
+                                     "techno with bass depth y bomb powerful"),
+            "techno with deep bass y kick powerful")
+        self.assertEqual(
+            correct_translated_terms("deep bay and bomb", "deep bay and bomb"),
+            "deep bay and bomb")
+        self.assertEqual(
+            correct_translated_terms("techno with bass depth", "techno with bass depth"),
+            "techno with bass depth")
+        # Límite conocido y no cubierto por fix: «bajo el agua» (-> «under the
+        # water») comparte la corrección «bajo»->«bass». El catálogo no distingue
+        # «bajo» musical de «bajo» preposición sin contexto; se deja como está.
+        self.assertEqual(
+            correct_translated_terms("bajo el agua", "under the water"), "bass the water")
+        once = correct_translated_terms("bajo profundo", "deep bay")
+        self.assertEqual(correct_translated_terms("bajo profundo", once), once)
+        self.assertFalse(translation_worker_running())
+
     def test_a_missing_or_empty_file_is_not_sent(self):
         missing = AppSettings()
         missing.style_translation.term_fixes = "backend/no-esta-style-term-fixes.json"
