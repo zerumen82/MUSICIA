@@ -1,9 +1,11 @@
 """Preparación local de estilos explícitos y detalles propios (B9b).
 
-Expresa principal y matices mediante plantillas de configuración; las etiquetas
-deben existir enteras en el vocabulario, que no acredita fidelidad audible.
-Añade solo descripciones existentes compatibles y declara cada añadido. La
-ruta heredada conserva detección local y BPM explícito sin traducir el texto.
+Vocabulario único de estilos: el del modelo (`genres_vocab.txt`, 1.3.97).
+El principal y los matices deben ser líneas literales de ese vocabulario y
+expresan mediante plantillas de configuración; ya no se añade ninguna
+descripción editorial de Musicia al prompt enviado (`include_descriptions`
+se acepta por compatibilidad y se ignora). La ruta heredada conserva
+detección local y BPM explícito sin traducir el texto.
 """
 
 from __future__ import annotations
@@ -12,8 +14,8 @@ import re
 
 from genre_glossary import catalog_styles, glossary_line
 from prompt_style import (
-    PROMPT_PREPARATION, caption_conflicts, clause_present, find_styles, has_unchecked_exclusions,
-    selected_style_negated, selected_style_rule, style_description, without_catalog_descriptions,
+    PROMPT_PREPARATION, clause_present, find_styles,
+    selected_style_negated, selected_style_rule,
 )
 
 MIN_LENGTH = PROMPT_PREPARATION["min_length"]
@@ -92,11 +94,8 @@ def enhance_prompt(
 ) -> dict:
     """Prepara principal/matices y detalles; preserva el contrato literal legado.
 
-    `exclusion_source` es texto adicional (p. ej. el resto de pistas en un
-    remix por grupos) cuyas exclusiones instrumentales deben vetar las
-    descripciones que se añadan aquí, de modo que una exclusión en una pista
-    no sea reintroducida por la descripción de otra. No sustituye `prompt`;
-    sólo amplía la fuente de exclusiones para el chequeo de conflictos.
+    `exclusion_source` se acepta por compatibilidad: ya no hay descripciones
+    que vetar (1.3.97, vocabulario único del modelo). No sustituye `prompt`.
     Las selecciones estructuradas no se extraen de los detalles ni de la prosa
     que produce esta función. Si se facilita traducción de los detalles, solo
     se usa al componer: las restricciones se contrastan con el original.
@@ -127,14 +126,9 @@ def enhance_prompt(
         rules = []
         for label in [main, *influences]:
             rule = selected_style_rule(label)
-            description = style_description(label)
-            genres.append({"name": label, "genre": label, "clause": description["text"] if description else ""})
+            genres.append({"name": label, "genre": label, "clause": ""})
             if rule:
                 rules.append(rule)
-            if not description:
-                warnings.append(f"El estilo «{label}» no tiene descripción de catálogo: se conserva su etiqueta literal.")
-        # Un matiz no autoriza a introducir sus instrumentos o su arreglo.
-        descriptions = genres[:1]
         if len(enhanced) > MAX_PROMPT_CHARS:
             warnings.append("El prompt preparado supera el límite de la ayuda; se conservan los estilos y todos tus detalles.")
     else:
@@ -144,39 +138,10 @@ def enhance_prompt(
         # el texto propio es la descripción y una receta detectada puede
         # contradecirlo (2026-11-16: «guitarras suaves» recibía «driving live
         # drums, electric guitars» y, a la vez, «nylon-string guitars»).
-        descriptions = []
 
-    source = without_catalog_descriptions(original)
-    # Fuente de exclusiones para vetar descripciones: el propio texto más
-    # cualquier exclusión declarada en otras pistas (remix por grupos).
-    gate_source = source
-    if exclusion_source:
-        gate_source = source + " " + without_catalog_descriptions(exclusion_source)
-    for entry in descriptions if include_descriptions else []:
-        clause, literal = entry["clause"], entry["genre"]
-        if literal is None:
-            warnings.append(
-                f"El estilo «{entry['name']}» no es una línea del modelo: no se añade su descripción.")
-            continue
-        if not clause or clause_present(clause, enhanced):
-            continue
-        if has_unchecked_exclusions(source):
-            warnings.append(f"No se añade la descripción de «{entry['name']}»: no se pueden contrastar todas tus exclusiones con el catálogo.")
-            continue
-        if caption_conflicts(clause, gate_source):
-            warnings.append(f"No se añade la descripción de «{entry['name']}»: contradice tus instrucciones.")
-            continue
-        candidate = _join_addition(enhanced, clause,
-                                   PROMPT_PREPARATION["description_separator"])
-        if len(candidate) <= MAX_PROMPT_CHARS:
-            enhanced = candidate
-            additions.append(clause)
-            description = style_description(literal)
-            if description:
-                applied_descriptions.append({"label": literal, **description})
-        else:
-            warnings.append(
-                "No se añade la descripción del estilo: el borrador excedería el límite de caracteres.")
+    # Vocabulario único (1.3.97): no se añade ninguna descripción editorial
+    # al prompt enviado, se pida o no con `include_descriptions` (compat).
+    _ = include_descriptions, exclusion_source
     if not main and len(genres) > 1:
         names = ", ".join(entry["name"] for entry in genres)
         warnings.append(
@@ -207,5 +172,5 @@ def enhance_prompt(
         "warnings": warnings,
         "adaptation": "structured" if main else "literal",
         "selection": {"main_style": main, "influence_styles": influences,
-                      "include_descriptions": include_descriptions},
+                      "include_descriptions": False},
     }

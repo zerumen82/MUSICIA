@@ -3250,7 +3250,7 @@ async def music_style_options(prompt: str = "") -> dict[str, Any]:
 
 @app.get("/music/genre_glossary")
 def music_genre_glossary(q: str = "", limit: int = 50) -> dict[str, Any]:
-    """Glosario real de estilos: catálogo de Musicia + vocabulario del motor.
+    """Glosario real de estilos: vocabulario del motor (único, 1.3.97).
 
     `genres_vocab.txt` es la whitelist con la que el motor restringe el campo
     genres: lo que no está ahí, el modelo no puede escribirlo. Es el glosario

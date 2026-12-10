@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Shuffle, X } from 'lucide-react';
 import { api, TRANSPORT_ERROR_CLEAR_MS } from '../api';
-import { applyModelTerm, glossaryFoot, glossaryShown, modelTerms, stylesForQuery } from '../glossary_pick';
+import { applyModelTerm, glossaryFoot, glossaryShown, modelTerms } from '../glossary_pick';
 import { chooseStyle } from '../style_prompt';
-import { descriptionFor } from '../style_description';
-import StyleDescription from './StyleDescription';
 
 /** Alto máximo del panel. Si no cabe debajo del botón, se abre hacia arriba. */
 const PANEL_MAX_PX = 360;
@@ -13,7 +11,6 @@ const PANEL_MARGIN_PX = 8;
 const PANEL_GAP_PX = 4;
 const DEBOUNCE_MS = 250;
 const LIMIT = 50;
-const NO_DESCRIPTION = 'SOLO ETIQUETA · SIN DESCRIPCIÓN';
 
 /**
  * Glosario de estilos, en cualquier sitio que tenga prompt (CREAR, remix,
@@ -171,7 +168,7 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
       : prev.length < 2 ? [...prev, name] : [prev[0], name]));
   };
 
-  const row = (k, text, extra = null, description = null) => {
+  const row = (k, text, extra = null) => {
     const on = elegido(text);
     return (
       <div key={k} className="flex flex-col pr-1 hover:bg-[var(--acc-dim)]">
@@ -184,8 +181,6 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
         {on && <span className="mono text-[7.5px] text-[var(--acc)] shrink-0">{selection ? (selection.main_style === text ? 'PRINCIPAL' : 'MATIZ') : 'ELEGIDO'}</span>}
         {extra}
         </div>
-        {description ? <StyleDescription description={description} label={text} collapsible />
-          : <span className="mono text-[11px] px-2 pb-1 text-[var(--faint)]">{NO_DESCRIPTION}</span>}
       </div>
     );
   };
@@ -201,7 +196,6 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
   const query = q.trim();
   const current = glossaryShown(data, query);
   const items = current?.items ?? [];
-  const frases = stylesForQuery(current?.styles, query);
   const foot = glossaryFoot(current, fail);
 
   return (
@@ -247,7 +241,7 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
                   <span className="text-[11px] text-[var(--faint)]">{combos.error}</span>
                 ) : combos.items?.length > 0 ? (
                   <div className="flex flex-col">
-                    {combos.items.map((item) => row(item, item, null, descriptionFor(combos.descriptions, item)))}
+                    {combos.items.map((item) => row(item, item, null))}
                   </div>
                 ) : (
                   <span className="text-[11px] text-[var(--faint)]">
@@ -258,32 +252,10 @@ export default function Glossary({ prompt = '', setPrompt, onBpm = null, bpm = n
             </div>
           )}
 
-          {frases.length > 0 && (
-            <div className="flex flex-col gap-1 border border-[var(--line)] p-1.5">
-              <span className="label">SE ENVÍA</span>
-              {frases.map((style) => {
-                const termino = String(style.genre || '').trim();
-                if (!termino) return null;
-                const on = elegido(termino);
-                return (
-                  <div key={style.name}>
-                  <button type="button" onClick={() => meter(termino, style.bpm ?? null)}
-                    title={on ? `Quitar «${termino}»` : `El modelo escribe «${termino}»`}
-                    className={`text-left px-1 py-1 ${on ? 'text-[var(--acc)]' : 'text-zinc-200'}`}>
-                    <span className="label">{style.name}{style.bpm ? ` · ${style.bpm}` : ''}</span>
-                    <span className="block text-[12px] leading-snug">{termino}</span>
-                  </button>
-                  <StyleDescription label={termino} description={descriptionFor(current?.descriptions, termino) || { text: style.text }} collapsible />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
           <div className="flex flex-col">
             <span className="label">{query ? 'RESULTADOS' : 'DEL VOCABULARIO DEL MODELO'}</span>
             <div className="flex flex-col">
-              {items.map((item) => row(item, item, pickBtn(item), descriptionFor(current?.descriptions, item)))}
+              {items.map((item) => row(item, item, pickBtn(item)))}
               {!busy && foot === 'ready' && items.length === 0 && (
                 <span className="text-[11px] text-[var(--faint)] px-1">nada por aquí</span>
               )}

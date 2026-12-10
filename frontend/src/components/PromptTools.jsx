@@ -4,9 +4,6 @@ import Glossary from './Glossary';
 import { applyModelTerm } from '../glossary_pick';
 import SelectBox from './SelectBox';
 import VariantChips from './VariantChips';
-import StyleDescription from './StyleDescription';
-
-const DESCRIPTION_APPLIED = 'DESCRIPCIÓN APLICADA';
 
 /** Details remain editable; preparation never writes derived prose into them. */
 export default function PromptTools({ prompt, setPrompt, prepared, disabled = false }) {
@@ -35,18 +32,11 @@ export default function PromptTools({ prompt, setPrompt, prepared, disabled = fa
       {chips.length > 0 ? <SelectBox label="AÑADIR" placeholder="DETALLE OPCIONAL" clearable={false} value="" options={chips.map((chip) => ({ id: chip.label, label: chip.label, title: `Se añade: «${chip.clause ?? chip.text}»` }))} onChange={add} />
         : <span className="label">AÑADIR · {options?.data ? 'SIN SUGERENCIAS' : 'SIN DATOS DEL MOTOR'}</span>}
     </div>
-    {/* El principal ya se ve y se quita en el desplegable PRINCIPAL; aquí solo los matices. */}
+    {/* El principal se elige y se quita en el GLOSARIO; aquí solo los matices. */}
     {selection.influence_styles.length > 0 && <div className="flex items-center gap-2 flex-wrap" data-style-selection>
       <span className="label">MATICES</span>
       {selection.influence_styles.map((term) => <button type="button" key={term} onClick={() => remove(term)} className="btn btn-ghost btn-xs px-2">MATIZ: {term} ×</button>)}
     </div>}
-    <button type="button" onClick={() => prepared.setSelection((current) => ({ ...current, include_descriptions: !current.include_descriptions }))} className="btn btn-ghost btn-xs px-2 self-start" data-description-toggle>
-      {selection.include_descriptions ? 'QUITAR DESCRIPCIÓN' : 'AÑADIR DESCRIPCIÓN DEL CATÁLOGO'}
-    </button>
-    {(prepared.result?.applied_descriptions ?? []).map((description) => <section key={description.label} aria-label={`Descripción aplicada de ${description.label}`} className="border border-[var(--line)] px-2 py-1 min-w-0">
-      <p className="label">{DESCRIPTION_APPLIED} · {description.label}</p>
-      <StyleDescription description={description} label={description.label} />
-    </section>)}
     {prepared.pending && <p role="status" className="mono text-[11px]">PREPARANDO PROMPT…</p>}
     {prepared.retrying && <p role="status" className="mono text-[11px]">REINTENTANDO CONEXIÓN PARA PREPARAR EL PROMPT…</p>}
     {(prepared.result?.warnings ?? []).map((warning) => <p key={warning} className="mono text-[11px] text-[var(--warn)]">{warning}</p>)}

@@ -480,14 +480,16 @@ class StructuredPromptTest(unittest.TestCase):
         self.assertIn("no bass", result["enhanced"])
         self.assertNotIn(raw, result["enhanced"])
         self.assertNotIn(CLAUSES["trance"], result["enhanced"])
-        self.assertTrue(result["warnings"])
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["applied_descriptions"], [])
         self.assertEqual(enhance_prompt(raw, main_style="trance", details_for_engine="no bass"), result)
         with self.assertRaises(ValueError):
             enhance_prompt("sin techno", main_style="techno", details_for_engine="different text")
         with self.assertRaises(ValueError):
             enhance_prompt("sin voz", main_style="techno", details_for_engine="")
 
-    def test_exclusiones_no_contrastables_omiten_receta_completa(self):
+    def test_exclusiones_no_contrastables_no_añaden_receta(self):
+        # 1.3.97: ninguna receta editorial se añade, contrastable o no.
         for details in ("sin meditación", "nada de energía oscura", "sin voz ni meditación",
                         "sin voz y sin meditación"):
             with self.subTest(details=details):
@@ -496,17 +498,18 @@ class StructuredPromptTest(unittest.TestCase):
                 self.assertIn("Predominantly ambient", result["enhanced"])
                 self.assertEqual(len(result["additions"]), 1)
                 self.assertNotIn(CLAUSES["ambient"], result["enhanced"])
-                self.assertTrue(any("no se pueden contrastar" in warning for warning in result["warnings"]))
+                self.assertEqual(result["applied_descriptions"], [])
                 legacy = enhance_prompt(f"ambient {details}")
                 self.assertEqual(legacy["enhanced"], f"ambient {details}")
 
-    def test_exclusiones_instrumentales_completas_compatibles_permiten_ayuda(self):
+    def test_exclusiones_instrumentales_no_añaden_descripcion(self):
         for details in ("sin voz", "sin guitarras", "sin voz ni guitarras",
                         "sin voz y sin guitarras", "without vocals and without guitars"):
             for style in ("ambient", "techno"):
                 with self.subTest(details=details, style=style):
                     result = enhance_prompt(details, main_style=style)
-                    self.assertIn(CLAUSES[style], result["enhanced"])
+                    self.assertNotIn(CLAUSES[style], result["enhanced"])
+                    self.assertEqual(result["applied_descriptions"], [])
                     self.assertFalse(result["warnings"])
 
     def test_seleccion_negada_se_rechaza_sin_sustituir(self):
@@ -536,7 +539,7 @@ class StructuredPromptTest(unittest.TestCase):
         self.assertIn("Predominantly gabber", result["enhanced"])
         self.assertIn("subtle influences of trance, jazz", result["enhanced"])
         self.assertIn("sin voz; batería al fondo", result["enhanced"])
-        self.assertIn(CLAUSES["hardcore holandes"], result["enhanced"])
+        self.assertNotIn(CLAUSES["hardcore holandes"], result["enhanced"])
         self.assertNotIn(CLAUSES["trance"], result["enhanced"])
         self.assertNotIn(CLAUSES["jazz"], result["enhanced"])
         self.assertNotIn("bpm", result["enhanced"])
@@ -545,8 +548,8 @@ class StructuredPromptTest(unittest.TestCase):
 
     def test_estilo_solo_permite_texto_vacio(self):
         result = enhance_prompt("", main_style="techno")
-        self.assertIn("techno", result["enhanced"])
-        self.assertIn(CLAUSES["techno"], result["enhanced"])
+        self.assertEqual(result["enhanced"], "Predominantly techno.")
+        self.assertEqual(result["applied_descriptions"], [])
 
     def test_validacion_no_sustituye_etiquetas(self):
         for args in ({"main_style": "estilo inventado zzz"},
@@ -555,13 +558,14 @@ class StructuredPromptTest(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 enhance_prompt("detalle", **args)
 
-    def test_etiqueta_valida_sin_ficha_conserva_nombre_y_avisa(self):
+    def test_etiqueta_valida_sin_ficha_conserva_nombre(self):
         result = enhance_prompt("", main_style="acid jazz")
         self.assertIn("acid jazz", result["enhanced"])
         self.assertNotIn(CLAUSES["jazz"], result["enhanced"])
-        self.assertTrue(result["warnings"])
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["applied_descriptions"], [])
 
-    def test_exclusiones_impiden_descripcion_pero_conservan_roles(self):
+    def test_exclusiones_conservan_roles_sin_descripcion(self):
         for style, details in (("gabber", "sin bombo"), ("trance", "sin bajo"),
                                ("ambient", "con bateria")):
             with self.subTest(style=style):
@@ -569,7 +573,8 @@ class StructuredPromptTest(unittest.TestCase):
                 self.assertIn(style, result["enhanced"])
                 self.assertIn(details, result["enhanced"])
                 self.assertEqual(len(result["additions"]), 1)
-                self.assertTrue(result["warnings"])
+                self.assertEqual(result["applied_descriptions"], [])
+                self.assertEqual(result["warnings"], [])
 
     def test_quitar_ayuda_conserva_principal_matices_y_texto(self):
         result = enhance_prompt("sin voz", main_style="techno", influence_styles=["trance"],
@@ -590,31 +595,28 @@ class StructuredPromptTest(unittest.TestCase):
 
 
 class ExclusionSourceGroupedTest(unittest.TestCase):
-    """exclusion_source: una exclusión de una pista veta la descripción de otra.
+    """exclusion_source ya no veta nada (1.3.97): no hay descripción que
+    pueda reintroducir un instrumento excluido en otra pista, porque el
+    prompt enviado solo lleva la línea del modelo y el detalle propio."""
 
-    Reproduce el fallo de escucha A/B por grupos: el global (techno+trance)
-    añadía «steady four-on-the-floor kick» mientras la pista de batería
-    excluía el bombo («sin bombo»). La descripción de una parte no debe
-    reintroducir un instrumento excluido en cualquier otra parte del conjunto.
-    """
-
-    def test_exclusion_source_vetadescripcion_de_otra_pista(self):
+    def test_exclusion_source_no_cambia_el_prompt(self):
         base = enhance_prompt("sin voz y sin guitarras", main_style="techno",
                               influence_styles=["trance"], include_descriptions=True)
-        self.assertIn(CLAUSES["techno"], base["enhanced"])
+        self.assertNotIn(CLAUSES["techno"], base["enhanced"])
+        self.assertEqual(base["applied_descriptions"], [])
 
         con_exclusion = enhance_prompt("sin voz y sin guitarras", main_style="techno",
                                        influence_styles=["trance"], include_descriptions=True,
                                        exclusion_source="sin voz y sin guitarras sin bombo")
-        self.assertNotIn(CLAUSES["techno"], con_exclusion["enhanced"])
+        self.assertEqual(con_exclusion["enhanced"], base["enhanced"])
         self.assertIn("sin voz y sin guitarras", con_exclusion["enhanced"])
-        self.assertTrue(any("contradice tus instrucciones" in w
-                            for w in con_exclusion["warnings"]))
+        self.assertEqual(con_exclusion["warnings"], [])
 
-    def test_sin_exclusion_source_comportamiento_inalterado(self):
+    def test_sin_exclusion_source_mismo_prompt(self):
         result = enhance_prompt("sin voz y sin guitarras", main_style="techno",
                                 influence_styles=["trance"], include_descriptions=True)
-        self.assertIn(CLAUSES["techno"], result["enhanced"])
+        self.assertNotIn(CLAUSES["techno"], result["enhanced"])
+        self.assertEqual(result["applied_descriptions"], [])
 
     def test_caption_combinado_grupos_libre_de_contradiccion(self):
         global_part = enhance_prompt("sin voz y sin guitarras", main_style="techno",
@@ -635,34 +637,24 @@ class ExclusionSourceGroupedTest(unittest.TestCase):
         self.assertFalse(tiene_kick_positivo)
 
     def test_pista_que_hereda_el_estilo_mantiene_texto_y_papel_juntos(self):
-        """Una pista con estilo (heredado o propio) se compone como el global.
-
-        El texto de la pista va con su papel y su ficha; así el motor lee una
-        instrucción completa en su renglón y no un fragmento pegado al final de
-        la descripción global.
-        """
+        """Una pista con estilo (heredado o propio) se compone como el global:
+        papel del modelo primero y el texto propio de la pista después."""
         result = enhance_prompt("kick contundentes, snare con bounce",
                                 main_style="gabber", influence_styles=["hardcore"])
         enhanced = result["enhanced"]
         self.assertTrue(enhanced.startswith("Predominantly gabber, with subtle influences of hardcore."))
         self.assertIn("kick contundentes, snare con bounce", enhanced)
-        self.assertIn(CLAUSES["hardcore holandes"], enhanced)
-        # El texto de la pista va antes que la ficha: es la instruccion propia.
-        self.assertLess(enhanced.index("kick contundentes"),
-                        enhanced.index(CLAUSES["hardcore holandes"]))
-        # Y el motor lee una línea separada, no un texto pegado al final.
-        self.assertTrue(enhanced.endswith(CLAUSES["hardcore holandes"]))
+        self.assertNotIn(CLAUSES["hardcore holandes"], enhanced)
+        self.assertEqual(result["applied_descriptions"], [])
+        # El texto propio cierra la instrucción de la pista.
+        self.assertTrue(enhanced.endswith("kick contundentes, snare con bounce"))
 
 
 
 
 class ExclusionVocabularyTest(unittest.TestCase):
-    """Exclusiones que el catálogo reconoce: la ficha que la contradice se omite.
-
-    Una palabra que el catálogo no conoce no puede contrastarse y se come la
-    ficha entera; por eso cada familia declara la palabra en español y la
-    clave en inglés que el modelo usa de verdad.
-    """
+    """1.3.97: ya no hay ficha que vetar. Estas exclusiones quedan en el
+    detalle del usuario y ninguna cláusula editorial se añade en ningún caso."""
 
     CONTRADICE = (
         ("techno sin caja", "techno", "techno"),
@@ -680,25 +672,21 @@ class ExclusionVocabularyTest(unittest.TestCase):
         ("techno sin melodia", "techno", "techno"),
     )
 
-    def test_exclusion_reconocida_omite_la_ficha_que_la_contradice(self):
+    def test_exclusion_reconocida_no_añade_la_ficha(self):
         for details, estilo, ficha in self.CONTRADICE:
             with self.subTest(details=details):
                 result = enhance_prompt(details, main_style=estilo)
                 self.assertNotIn(CLAUSES[ficha], result["enhanced"])
-                self.assertTrue(
-                    any("contradice tus instrucciones" in w for w in result["warnings"]),
-                    f"«{details}» deberia avisar de que contradice tus instrucciones",
-                )
+                self.assertEqual(result["applied_descriptions"], [])
+                self.assertIn(details, result["enhanced"])
 
-    def test_exclusion_de_otra_familia_no_toca_la_ficha(self):
+    def test_exclusion_de_otra_familia_tampoco_añade_ficha(self):
         for details, estilo, ficha in self.COMPATIBLE:
             with self.subTest(details=details):
                 result = enhance_prompt(details, main_style=estilo)
-                self.assertIn(CLAUSES[ficha], result["enhanced"])
-                self.assertFalse(
-                    any("no se pueden contrastar" in w for w in result["warnings"]),
-                    f"«{details}» deberia reconocerse: no se puede contrastar con el catálogo",
-                )
+                self.assertNotIn(CLAUSES[ficha], result["enhanced"])
+                self.assertEqual(result["applied_descriptions"], [])
+                self.assertEqual(result["warnings"], [])
 
 
 class ExclusionSpanTest(unittest.TestCase):
@@ -727,13 +715,14 @@ class ExclusionSpanTest(unittest.TestCase):
 
 
 class JoinedPromptPunctuationTest(unittest.TestCase):
-    """2026-11-17: la ficha no se pega tras el punto de la frase."""
+    """Sin ficha editorial (1.3.97) nada se pega tras el punto del papel."""
 
-    def test_description_after_a_sentence_gets_a_space_not_a_comma(self):
+    def test_role_only_prompt_has_no_appended_clause(self):
         result = enhance_prompt("", main_style="gabber")
         self.assertNotIn(".,", result["enhanced"])
-        self.assertTrue(result["enhanced"].startswith("Predominantly gabber. "))
-        self.assertIn(CLAUSES["hardcore holandes"], result["enhanced"])
+        self.assertEqual(result["enhanced"], "Predominantly gabber.")
+        self.assertNotIn(CLAUSES["hardcore holandes"], result["enhanced"])
+        self.assertEqual(result["applied_descriptions"], [])
 
     def test_bpm_after_details_that_close_a_sentence_keeps_one_separator(self):
         result = enhance_prompt("sin voz.", bpm=175)

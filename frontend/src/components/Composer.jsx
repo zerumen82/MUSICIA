@@ -17,7 +17,6 @@ import { CONVERT_PHASES, deskPhase } from '../desk_phase';
 import { glossPrompt } from '../prompt_gloss';
 import { ensureModelTerm } from '../glossary_pick';
 import { moodClauses, moodTooltip } from '../mood_clauses';
-import { CATALOG_GENRES, findGenre } from '../genres';
 import { canAttemptEngineOperation, generationWaitMessage } from '../engine_generation';
 import InfoHint from './InfoHint';
 import PromptGuide from './PromptGuide';
@@ -30,9 +29,6 @@ const UI = {
   maxDurationFallback: 600,
   step: 5,
 };
-
-/* Estilos disponibles en el catálogo Musicia. */
-const GENRES = CATALOG_GENRES;
 
 const MOODS = [
   { id: 'nocturno', tag: 'Nocturno', text: 'nocturno y oscuro' },
@@ -123,13 +119,6 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
-
-  const onSelectGenre = (id) => {
-    const item = findGenre(id);
-    prepared.setSelection((current) => ({ ...current, main_style: item?.genre || null,
-      influence_styles: current.influence_styles.filter((term) => term !== item?.genre) }));
-    if (item?.bpm && (bpm == null || bpm === '')) setBpm(item.bpm);
-  };
 
   useEffect(() => {
     let active = true;
@@ -388,11 +377,10 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
     }
   };
 
-  /** Aplica la especificación del asistente de calidad a los selectores. */
+  /** Aplica la especificación del asistente de calidad a los selectores.
+   *  El género ya no viene del asistente (vocabulario único: GLOSARIO). */
   const applyWizard = (spec) => {
     setWizardOpen(false);
-    const elegido = findGenre(spec.genre);
-    if (elegido) prepared.setSelection((current) => ({ ...current, main_style: elegido.genre, influence_styles: current.influence_styles.filter((term) => term !== elegido.genre) }));
     if (spec.bpm) setBpm(spec.bpm);
     if (spec.key_scale) setKey(spec.key_scale);
     if (spec.duration) {
@@ -464,9 +452,6 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
 
         {/* Una línea de desplegables. Las filas de chips llenaban la ventana. */}
         <div className="flex items-center gap-2 flex-wrap">
-          <SelectBox label="PRINCIPAL" placeholder="SIN ELEGIR"
-            options={GENRES.map(({ id, label }) => ({ id, label }))}
-            value={GENRES.find((item) => item.genre === prepared.selection.main_style)?.id ?? ''} onChange={onSelectGenre} />
           <SelectBox label="MOOD" placeholder="AUTO"
             options={MOODS.map(({ id, tag }) => ({ id, label: tag, title: moodTooltip(id) }))}
             value={mood ?? ''} onChange={(id) => setMood(id || null)} />
@@ -503,14 +488,9 @@ export default function Composer({ initialMode = 'music', engine = { checked: fa
             <div className="pl-5 flex flex-col gap-1" data-effective-prompt>
               <span className="label">LO QUE RECIBE EL MOTOR</span>
               <p className="mono text-[11px] leading-snug text-[var(--muted)] whitespace-pre-wrap break-words">{finalPrompt}</p>
-              {(prepared.result?.applied_descriptions ?? []).length > 0 && (
-                <span className="mono text-[11px] text-[var(--faint)]">
-                  Añadido del catálogo: {prepared.result.applied_descriptions.map((item) => item.label).join(', ')} (su descripción completa puede diluir tu intención; quita el estilo principal si no la quieres).
-                </span>
-              )}
               {prompt.trim() && finalPrompt.trim() !== prompt.trim() && (
                 <span className="mono text-[11px] text-[var(--faint)]">
-                  Tu texto se conserva; el motor recibe además el estilo y los matices que añadas arriba.
+                  Tu texto se conserva; el motor recibe además el estilo y los matices que elijas en el GLOSARIO.
                 </span>
               )}
             </div>

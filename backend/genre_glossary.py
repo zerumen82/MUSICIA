@@ -20,7 +20,7 @@ from typing import Any
 from loguru import logger
 
 from config import PROJECT_ROOT
-from prompt_style import STYLE_RULES, style_description
+from prompt_style import STYLE_RULES
 
 VOCAB_PATH = PROJECT_ROOT / "vendor" / "ACE-Step-1.5" / "acestep" / "genres_vocab.txt"
 
@@ -77,16 +77,6 @@ def entry_count() -> int:
 def _norm(value: str) -> str:
     """Minúsculas y espacios colapsados: la comparación no distingue mayúsculas."""
     return " ".join((value or "").lower().split())
-
-
-def _descriptions(items: list[str]) -> dict[str, dict[str, Any]]:
-    """Solo fichas exactas de las etiquetas efectivamente devueltas."""
-    result = {}
-    for item in items:
-        description = style_description(item)
-        if description:
-            result[item] = description
-    return result
 
 
 def glossary_line(text: str) -> str | None:
@@ -187,9 +177,8 @@ def search(q: str = "", limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
     needle = _norm(q)
     if not items:
         return {
-            "q": q, "total": 0, "limit": limit, "items": [], "styles": catalog_styles(set(lower)),
+            "q": q, "total": 0, "limit": limit, "items": [],
             "available": False, "source": str(VOCAB_PATH),
-            "descriptions": {},
         }
     if not needle:
         picked, total = items[:limit], len(items)
@@ -200,10 +189,11 @@ def search(q: str = "", limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
             if not low.startswith(needle) and needle in low
         ]
         picked, total = (starts + rest)[:limit], len(starts) + len(rest)
+    # Vocabulario único (1.3.97): solo líneas literales del modelo; sin
+    # estilos ni descripciones del catálogo de Musicia en la respuesta.
     return {
-        "q": q, "total": total, "limit": limit, "items": picked, "styles": catalog_styles(set(lower)),
+        "q": q, "total": total, "limit": limit, "items": picked,
         "available": True, "source": str(VOCAB_PATH),
-        "descriptions": _descriptions(picked),
     }
 
 
@@ -220,7 +210,6 @@ def combine(a: str, b: str, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
     base: dict[str, Any] = {
         "a": left, "b": right, "total": 0, "items": [], "exact": [],
         "available": bool(items), "source": str(VOCAB_PATH),
-        "descriptions": {},
     }
     if not items or not left or not right or left == right:
         return base
@@ -238,5 +227,4 @@ def combine(a: str, b: str, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
     return {
         **base, "exact": exact, "items": picked,
         "total": len(exact) + len(matched),
-        "descriptions": _descriptions(picked),
     }

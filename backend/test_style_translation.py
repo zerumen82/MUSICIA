@@ -223,7 +223,8 @@ class LocalTranslationTest(unittest.TestCase):
                 self.assertRegex(english, r"\b(?:no|without)\b")
                 self.assertRegex(english, noun)
                 clause = selected_style_rule(main_style)["style"]
-                self.assertEqual(clause in result["enhanced"], compatible)
+                # 1.3.97: ninguna descripción editorial entra en el prompt.
+                self.assertNotIn(clause, result["enhanced"])
                 shown = client.post("/music/style-english", json={"prompt": result["enhanced"]})
                 self.assertEqual(shown.status_code, 200, shown.text)
                 self.assertEqual(shown.json()["prompt"], result["enhanced"])

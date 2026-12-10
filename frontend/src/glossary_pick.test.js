@@ -1,18 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyGlossaryPick, applyModelTerm, ensureModelTerm, findStyle, glossaryFoot, glossaryShown, joinStyleAndTracks, joinTrackPrompts, sinBpmEnFrase, stylesForQuery } from './glossary_pick.js';
+import { applyGlossaryPick, applyModelTerm, ensureModelTerm, glossaryFoot, glossaryShown, joinStyleAndTracks, joinTrackPrompts, sinBpmEnFrase } from './glossary_pick.js';
 
 const GABBER = {
   genre: 'gabber',
   text: 'A track with heavily distorted, punchy kick drums, aggressive snare, a pounding relentless rhythm, dark energy and a raw, aggressive mix',
-};
-
-const GABBER_STYLE = {
-  name: 'hardcore holandes',
-  genre: 'gabber',
-  bpm: 180,
-  text: GABBER.text,
-  keys: ['dutch hardcore', 'gabber', 'hardcore techno', 'hardcore'],
 };
 
 test('un estilo del modelo entra como término suyo, no como párrafo', () => {
@@ -64,15 +56,6 @@ test('volver a pulsarlo quita solo ese término', () => {
   const mixed = 'A track with gabber · medieval';
   assert.equal(applyModelTerm(mixed, 'gabber'), 'A track with medieval');
   assert.equal(applyModelTerm('A track with gabber', 'gabber'), '');
-});
-
-test('la búsqueda gabber encuentra ese estilo y no lista nada en vacío', () => {
-  assert.equal(findStyle([GABBER_STYLE], 'gabber')?.bpm, 180);
-  assert.equal(findStyle([GABBER_STYLE], 'hardcore gabber'), null);
-  assert.deepEqual(stylesForQuery([GABBER_STYLE], ''), []);
-  assert.equal(stylesForQuery([GABBER_STYLE], 'gabber')[0].name, 'hardcore holandes');
-  assert.equal(stylesForQuery([GABBER_STYLE], 'hardcore gabber')[0].name, 'hardcore holandes');
-  assert.equal(stylesForQuery([GABBER_STYLE], 'techno').length, 0);
 });
 
 test('la voz añade su término y no lo quita si ya está', () => {

@@ -16,15 +16,11 @@ test('principal y matices tienen roles explícitos sin promover el primero', () 
   assert.deepEqual(promoted.influence_styles, []);
 });
 
-test('preparar conserva detalles y quitar descripción conserva los roles', () => {
+test('preparar conserva detalles y conserva los roles', () => {
   const selection = chooseStyle(chooseStyle(emptyStyleSelection(), 'gabber', 'main'), 'trance', 'influence');
   const original = stylePromptRequest('sin voz y sin guitarras', selection);
-  const without = stylePromptRequest('sin voz y sin guitarras', { ...selection, include_descriptions: false });
-  assert.equal(without.prompt, original.prompt);
-  assert.equal(without.main_style, original.main_style);
-  assert.deepEqual(without.influence_styles, original.influence_styles);
-  assert.equal(without.include_descriptions, false);
-  assert.notEqual(stylePromptKey(original), stylePromptKey(without));
+  assert.deepEqual(stylePromptRequest('sin voz y sin guitarras', selection), original);
+  assert.equal('include_descriptions' in original, false);
   assert.equal(original.bpm, null);
 });
 
@@ -38,7 +34,6 @@ test('la respuesta anterior no habilita envío durante debounce ni tras cambiar 
     { ...original, prompt: 'sin voz y sin bombo' },
     { ...original, main_style: 'gabber' },
     { ...original, influence_styles: ['trance'] },
-    { ...original, include_descriptions: false },
   ]) {
     const status = stylePromptStatus(next, answer);
     assert.equal(status.ready, false);
@@ -71,27 +66,19 @@ test('cada nueva preparación usa los detalles y nunca reanaliza la prosa deriva
 });
 
 test('en Por pistas la pista hereda el estilo global hasta que elija el suyo', () => {
-  const global = { main_style: 'gabber', influence_styles: ['hardcore'], include_descriptions: true };
+  const global = { main_style: 'gabber', influence_styles: ['hardcore'] };
   const empty = emptyStyleSelection();
 
   // Sin tocar el glosario de la pista: hereda principal y matices globales.
   const inherited = effectiveTrackSelection(empty, emptyTouchedRoles(), global);
   assert.equal(inherited.main_style, 'gabber');
   assert.deepEqual(inherited.influence_styles, ['hardcore']);
-  assert.equal(inherited.include_descriptions, true);
 
   // Al elegir su propio principal, ese manda con sus matices.
   const own = chooseStyle(chooseStyle(empty, 'techno', 'main'), 'trance', 'influence');
-  const chosen = effectiveTrackSelection(own, { main: true, influence: true, descriptions: false }, global);
+  const chosen = effectiveTrackSelection(own, { main: true, influence: true }, global);
   assert.equal(chosen.main_style, 'techno');
   assert.deepEqual(chosen.influence_styles, ['trance']);
-
-  // Si solo apaga la ficha, los roles siguen heredados pero sin descripción.
-  const noDescription = { ...empty, include_descriptions: false };
-  const quiet = effectiveTrackSelection(noDescription, { main: false, influence: false, descriptions: true }, global);
-  assert.equal(quiet.main_style, 'gabber');
-  assert.deepEqual(quiet.influence_styles, ['hardcore']);
-  assert.equal(quiet.include_descriptions, false);
 
   // Sin estilo global no hay nada que heredar.
   const none = effectiveTrackSelection(empty, emptyTouchedRoles(), emptyStyleSelection());
@@ -101,17 +88,17 @@ test('en Por pistas la pista hereda el estilo global hasta que elija el suyo', (
 
 test('elegir solo un matiz en la pista no pierde el matiz elegido', () => {
   // Defecto A: al tocar la pista se descartaba su matiz y volvía el global.
-  const global = { main_style: 'gabber', influence_styles: ['hardcore'], include_descriptions: true };
+  const global = { main_style: 'gabber', influence_styles: ['hardcore'] };
   const empty = emptyStyleSelection();
   const own = chooseStyle(empty, 'trance', 'influence');
-  const chosen = effectiveTrackSelection(own, { main: false, influence: true, descriptions: false }, global);
+  const chosen = effectiveTrackSelection(own, { main: false, influence: true }, global);
   assert.equal(chosen.main_style, 'gabber');
   assert.deepEqual(chosen.influence_styles, ['trance']);
 });
 
 test('QUITAR un estilo heredado en la pista no lo reinserta', () => {
   // Defecto B: la «×» no quitaba nada porque la herencia volvía a ponerlo.
-  const global = { main_style: 'gabber', influence_styles: ['hardcore'], include_descriptions: true };
+  const global = { main_style: 'gabber', influence_styles: ['hardcore'] };
   const empty = emptyStyleSelection();
   const step = applyTrackAction(empty, emptyTouchedRoles(), global, (current) => ({
     ...current, main_style: null,
@@ -124,7 +111,7 @@ test('QUITAR un estilo heredado en la pista no lo reinserta', () => {
 });
 
 test('elegir en la pista solo toca ese papel; los demás siguen heredados', () => {
-  const global = { main_style: 'gabber', influence_styles: ['hardcore'], include_descriptions: true };
+  const global = { main_style: 'gabber', influence_styles: ['hardcore'] };
   const empty = emptyStyleSelection();
   const step = applyTrackAction(empty, emptyTouchedRoles(), global, (current) => ({
     ...current, influence_styles: [...current.influence_styles, 'trance'],
@@ -133,6 +120,5 @@ test('elegir en la pista solo toca ese papel; los demás siguen heredados', () =
   assert.equal(step.effective.main_style, 'gabber');
   assert.equal(step.touched.influence, true);
   assert.equal(step.touched.main, false);
-  assert.equal(step.touched.descriptions, false);
 });
 

@@ -12,7 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import genre_glossary  # noqa: E402
-from prompt_enhancer import MAX_PROMPT_CHARS, enhance_prompt  # noqa: E402
+from prompt_enhancer import enhance_prompt  # noqa: E402
 from prompt_style import (  # noqa: E402
     DOCUMENTED_DESCRIPTIONS, STYLE_RULES, find_styles, style_description,
     without_catalog_descriptions,
@@ -77,38 +77,41 @@ class DocumentedDescriptionTest(unittest.TestCase):
 
 
 @unittest.skipUnless(genre_glossary.VOCAB_PATH.exists(), "falta vocabulario local")
-class AppliedDescriptionTest(unittest.TestCase):
-    def test_main_adds_exact_description_and_metadata_without_new_bpm(self):
+class NoDescriptionAppliedTest(unittest.TestCase):
+    """1.3.97: vocabulario único del modelo. Ninguna descripción editorial
+    de Musicia entra en el prompt enviado, se pida o no."""
+
+    def test_main_adds_only_role_and_literal_genre(self):
         result = enhance_prompt("sin voz", main_style=LABEL)
         self.assertEqual(result["selection"]["main_style"], LABEL)
+        self.assertFalse(result["selection"]["include_descriptions"])
         self.assertIn("Predominantly techno hard house.", result["enhanced"])
-        self.assertIn("sin voz", result["enhanced"])
-        self.assertIn(APPROVED_TEXT, result["enhanced"])
-        self.assertEqual(result["applied_descriptions"], [{"label": LABEL, **style_description(LABEL)}])
-        self.assertEqual(result["additions"].count(APPROVED_TEXT), 1)
-        self.assertIsNone(result["suggested_bpm"])
-        self.assertEqual(result["warnings"], [])
-
-    def test_off_keeps_details_and_roles_but_no_applied_metadata(self):
-        result = enhance_prompt("sin voz", main_style=LABEL, include_descriptions=False)
-        self.assertIn(LABEL, result["enhanced"])
         self.assertIn("sin voz", result["enhanced"])
         self.assertNotIn(APPROVED_TEXT, result["enhanced"])
         self.assertEqual(result["applied_descriptions"], [])
+        self.assertIsNone(result["suggested_bpm"])
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual([g["clause"] for g in result["genres"]], [""])
 
-    def test_influence_does_not_add_its_description_or_provenance(self):
+    def test_include_descriptions_flag_is_a_noop(self):
+        on = enhance_prompt("sin voz", main_style=LABEL, include_descriptions=True)
+        off = enhance_prompt("sin voz", main_style=LABEL, include_descriptions=False)
+        self.assertEqual(on["enhanced"], off["enhanced"])
+        self.assertEqual(on["applied_descriptions"], [])
+        self.assertEqual(off["applied_descriptions"], [])
+
+    def test_influence_adds_no_description_either(self):
         result = enhance_prompt("", main_style="techno", influence_styles=[LABEL])
         self.assertNotIn(APPROVED_TEXT, result["enhanced"])
         self.assertIn(LABEL, result["enhanced"])
-        self.assertEqual([item["label"] for item in result["applied_descriptions"]], ["techno"])
+        self.assertEqual(result["applied_descriptions"], [])
 
-    def test_exclusions_block_plural_kicks_basslines_and_synths(self):
+    def test_user_exclusions_stay_in_their_own_detail(self):
         for detail in ("sin bombo", "sin batería", "sin bajo", "sin sintetizadores", "sin meditación"):
             with self.subTest(detail=detail):
                 result = enhance_prompt(detail, main_style=LABEL)
                 self.assertNotIn(APPROVED_TEXT, result["enhanced"])
                 self.assertEqual(result["applied_descriptions"], [])
-                self.assertTrue(result["warnings"])
                 self.assertIn(detail, result["enhanced"])
         for exclusion in ("sin bombo", "sin bajo"):
             with self.subTest(other_track=exclusion):
@@ -116,20 +119,15 @@ class AppliedDescriptionTest(unittest.TestCase):
                 self.assertNotIn(APPROVED_TEXT, result["enhanced"])
                 self.assertEqual(result["applied_descriptions"], [])
 
-    def test_negated_selection_is_rejected_and_unknown_stays_without_ficha(self):
+    def test_negated_selection_is_still_rejected(self):
         with self.assertRaises(ValueError):
             enhance_prompt(f"sin {LABEL}", main_style=LABEL)
         result = enhance_prompt("", main_style="acid jazz")
         self.assertEqual(result["applied_descriptions"], [])
-        self.assertTrue(result["warnings"])
+        self.assertEqual(result["warnings"], [])
         self.assertNotIn(style_description("jazz")["text"], result["enhanced"])
 
-    def test_existing_or_length_omitted_description_is_not_marked_added(self):
-        for details in (APPROVED_TEXT, "x" * MAX_PROMPT_CHARS):
-            with self.subTest(details=details[:20]):
-                result = enhance_prompt(details, main_style=LABEL)
-                self.assertEqual(result["applied_descriptions"], [])
-                self.assertLessEqual(result["enhanced"].count(APPROVED_TEXT), 1)
+    def test_preparation_is_idempotent_without_descriptions(self):
         first = enhance_prompt("sin voz", main_style=LABEL)
         second = enhance_prompt(first["enhanced"], main_style=LABEL)
         self.assertEqual(second["enhanced"], first["enhanced"])
@@ -137,26 +135,26 @@ class AppliedDescriptionTest(unittest.TestCase):
 
 
 @unittest.skipUnless(genre_glossary.VOCAB_PATH.exists(), "falta vocabulario local")
-class GlossaryDescriptionsTest(unittest.TestCase):
-    def test_search_metadata_only_covers_returned_exact_labels(self):
+class GlossaryModelOnlyTest(unittest.TestCase):
+    """El glosario sirve solo líneas del vocabulario del modelo (1.3.97)."""
+
+    def test_search_returns_only_model_items(self):
         result = genre_glossary.search(LABEL)
         self.assertIn(LABEL, result["items"])
-        self.assertEqual(result["descriptions"][LABEL], style_description(LABEL))
-        self.assertLessEqual(set(result["descriptions"]), set(result["items"]))
+        self.assertNotIn("descriptions", result)
+        self.assertNotIn("styles", result)
         result = genre_glossary.search("acid jazz")
         self.assertIn("acid jazz", result["items"])
-        self.assertNotIn("acid jazz", result["descriptions"])
-        self.assertEqual(genre_glossary.search("no-real-genre-zzqq")["descriptions"], {})
+        self.assertNotIn("descriptions", genre_glossary.search("no-real-genre-zzqq"))
 
-    def test_combine_uses_same_exact_metadata_and_respects_limit(self):
+    def test_combine_returns_only_model_items_and_respects_limit(self):
         result = genre_glossary.combine("techno", "hard house", limit=2)
         self.assertIn(LABEL, result["items"])
-        self.assertEqual(result["descriptions"], {LABEL: style_description(LABEL)})
+        self.assertNotIn("descriptions", result)
         limited = genre_glossary.combine("techno", "hard house", limit=1)
         self.assertEqual(len(limited["items"]), 1)
-        self.assertLessEqual(set(limited["descriptions"]), set(limited["items"]))
-        self.assertEqual(genre_glossary.combine("techno", "techno")["descriptions"], {})
-        self.assertEqual(genre_glossary.combine("", "techno")["descriptions"], {})
+        self.assertNotIn("descriptions", genre_glossary.combine("techno", "techno"))
+        self.assertNotIn("descriptions", genre_glossary.combine("", "techno"))
 
 
 if __name__ == "__main__":

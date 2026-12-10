@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { X, ArrowRight, ArrowLeft, Wand2 } from 'lucide-react';
-import { CATALOG_GENRES } from '../genres';
 
 /**
  * Asistente de obra de calidad: 5 preguntas con opciones sugeridas.
  * No genera nada por sí mismo: devuelve una especificación que prellena
- * el Composer (género, mood, bpm, tono, duración, texto libre).
+ * el Composer (mood, bpm, tono, duración, texto libre). El género no se
+ * elige aquí: vocabulario único del modelo en el GLOSARIO.
  */
-const STEPS = ['PROPÓSITO', 'GÉNERO Y CARÁCTER', 'TEMPO Y TONO', 'DURACIÓN', 'INSTRUMENTACIÓN'];
+const STEPS = ['PROPÓSITO', 'CARÁCTER', 'TEMPO Y TONO', 'DURACIÓN', 'INSTRUMENTACIÓN'];
 
 const PURPOSES = [
   { id: 'escuchar', tag: 'Para escuchar', extra: 'estructura de canción con evolución' },
@@ -24,13 +24,6 @@ const MOODS = [
   { id: 'chill', tag: 'Chill', words: 'chill relajado y cálido' },
   { id: 'energico', tag: 'Enérgico', words: 'enérgico y potente, driving' },
 ];
-
-const GENRES = CATALOG_GENRES.map((g) => ({
-  id: g.id,
-  tag: g.label,
-  genre: g.genre,
-  bpm: g.bpm,
-}));
 
 const TEMPOS = [
   { id: 'slow', tag: 'Lento', bpm: 70 },
@@ -64,7 +57,6 @@ const TEXTURES = [
 export default function QualityWizard({ onClose, onApply }) {
   const [step, setStep] = useState(0);
   const [purpose, setPurpose] = useState(null);
-  const [genre, setGenre] = useState(null);
   const [mood, setMood] = useState(null);
   const [tempo, setTempo] = useState(null);
   const [key, setKey] = useState('');
@@ -73,31 +65,29 @@ export default function QualityWizard({ onClose, onApply }) {
 
   const canNext =
     (step === 0 && purpose) ||
-    (step === 1 && genre && mood) ||
+    (step === 1 && mood) ||
     (step === 2 && tempo) ||
     (step === 3 && duration) ||
     (step === 4 && texture);
 
   const buildResult = () => {
-    const g = GENRES.find((x) => x.id === genre);
     const m = MOODS.find((x) => x.id === mood);
     const t = TEMPOS.find((x) => x.id === tempo);
     const p = PURPOSES.find((x) => x.id === purpose);
     const tx = TEXTURES.find((x) => x.id === texture);
     const parts = [
-      g?.genre,
       m?.words,
       p?.extra,
       tx?.extra,
     ].filter(Boolean);
     return {
       prompt: parts.join(', '),
-      genre: g?.id ?? null,
+      genre: null,
       mood: m?.tag ?? null,
-      bpm: t?.bpm ?? g?.bpm ?? null,
+      bpm: t?.bpm ?? null,
       key_scale: key || null,
       duration: duration ? Number(duration) : null,
-      summary: [p?.tag, g?.tag, m?.tag, t?.tag, tx?.tag].filter(Boolean).join(' · '),
+      summary: [p?.tag, m?.tag, t?.tag, tx?.tag].filter(Boolean).join(' · '),
     };
   };
 
@@ -139,10 +129,9 @@ export default function QualityWizard({ onClose, onApply }) {
           )}
           {step === 1 && (
             <>
-              <Question title="¿Qué género encaja?" />
-              {optionsRow(GENRES, genre, setGenre)}
               <Question title="¿Y el carácter de la pieza?" />
               {optionsRow(MOODS, mood, setMood)}
+              <p className="text-[12px] text-[var(--faint)]">El género se elige en CREAR con el GLOSARIO (vocabulario del modelo).</p>
             </>
           )}
           {step === 2 && (

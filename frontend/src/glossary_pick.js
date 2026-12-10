@@ -1,13 +1,4 @@
 const norm = (value) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-const words = (value) => norm(value).split(/[^a-z0-9]+/).filter(Boolean);
-
-/** `needle` aparece como palabras enteras y seguidas dentro de `hay`. */
-function mentions(hay, needle) {
-  const hayWords = words(hay);
-  const needleWords = words(needle);
-  if (!needleWords.length || needleWords.length > hayWords.length) return false;
-  return hayWords.some((_, index) => needleWords.every((word, offset) => hayWords[index + offset] === word));
-}
 
 /** Así empiezan las captions de ejemplo del modelo. Los términos van detrás. */
 const FRAME = 'A track with ';
@@ -55,38 +46,6 @@ export function applyModelTerm(prompt, term) {
   const index = terms.findIndex((item) => norm(item) === norm(token));
   const next = index >= 0 ? terms.filter((_, i) => i !== index) : [...terms, token];
   return next.length ? `${FRAME}${next.join(JOIN)}` : '';
-}
-
-/** Claves literales del estilo. Las `re:` son expresiones, no líneas. */
-export function styleKeys(style) {
-  return [style?.name, style?.genre, ...(style?.keys ?? [])]
-    .map((key) => String(key ?? '').trim())
-    .filter((key) => key && !key.startsWith('re:'));
-}
-
-/** Estilo cuya clave es exactamente esta línea del vocabulario. */
-export function findStyle(styles, line) {
-  const needle = norm(line);
-  if (!needle) return null;
-  return (styles ?? []).find((style) => style?.text && styleKeys(style).some((key) => norm(key) === needle)) ?? null;
-}
-
-/**
- * Estilos que casan con lo que se busca. Primero la clave exacta.
- * Sin consulta no se lista el catálogo: el glosario sigue siendo el vocabulario.
- */
-export function stylesForQuery(styles, query, limit = 3) {
-  const needle = norm(query);
-  if (needle.length < 3) return [];
-  const exact = [];
-  const partial = [];
-  for (const style of styles ?? []) {
-    if (!style?.text) continue;
-    const keys = styleKeys(style).map(norm);
-    if (keys.some((key) => key === needle)) exact.push(style);
-    else if (needle.length >= 4 && keys.some((key) => mentions(needle, key))) partial.push(style);
-  }
-  return [...exact, ...partial].slice(0, limit);
 }
 
 /**

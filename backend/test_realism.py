@@ -220,50 +220,19 @@ class TestOfertasRealistas(unittest.TestCase):
                     f"la base del remix «{texto}» usa palabras que el modelo no escribe",
                 )
 
-    def test_genres_js_only_offers_genres_the_model_can_write(self):
-        """El selector GÉNERO (CREAR + ASISTENTE) añade al prompt un `genre`
-        que tiene que ser LÍNEA LITERAL de genres_vocab.txt: si no, el
-        usuario pide un estilo que el modelo no puede emitir (bug 2026-10-08:
-        5 de 29 no estaban: hardcore holandes, uptempo, hard bounce,
-        acustico, orquestal)."""
-        self.assertTrue(GENRES_JS.exists(), "no encuentro frontend/src/genres.js")
-        lineas = {
-            linea.strip().lower()
-            for linea in GENRES.read_text(encoding="utf-8", errors="ignore").splitlines()
-            if linea.strip()
-        }
-        generos = re.findall(r"genre: '([^']+)'", GENRES_JS.read_text(encoding="utf-8"))
-        self.assertTrue(generos, "no extraje ningún genre de genres.js")
-        for g in generos:
-            with self.subTest(genre=g):
-                self.assertIn(
-                    g.lower(),
-                    lineas,
-                    f"el género «{g}» de genres.js no es una línea literal de genres_vocab.txt",
-                )
-
-    def test_genres_js_agrees_with_the_backend_catalog(self):
-        """Mismo estilo ⇒ mismo texto en el selector GÉNERO y en el GLOSARIO:
-        la fuente de verdad del género es catalog_styles() (backend), y
-        genres.js no puede divergir (bug 2026-10-08: el glosario añadía
-        «gabber» y el selector «hardcore holandes» para el mismo estilo)."""
-        from genre_glossary import catalog_styles
-
-        backend = {s["name"]: s["genre"] for s in catalog_styles()}
-        pares = re.findall(
-            r"\{ id: '([^']+)', label: '[^']+', bpm: \d+, genre: '([^']+)' \}",
-            GENRES_JS.read_text(encoding="utf-8"),
-        )
-        self.assertTrue(pares, "no extraje los estilos de genres.js")
-        self.assertEqual(len(pares), len(backend), "genres.js y el catálogo del backend no tienen los mismos estilos")
-        for nombre, genre in pares:
-            with self.subTest(estilo=nombre):
-                self.assertIn(nombre, backend, f"el estilo «{nombre}» no está en el catálogo del backend")
-                self.assertEqual(
-                    genre,
-                    backend[nombre],
-                    f"«{nombre}»: el selector añade «{genre}» y el glosario «{backend[nombre]}»",
-                )
+    def test_no_curated_genre_list_in_frontend(self):
+        """1.3.97 vocabulario único: no existe lista curada de géneros en el
+        frontend. El único vocabulario de estilos ofrecido es el del modelo
+        (`genres_vocab.txt`, vía GLOSARIO); `genres.js` se retiró."""
+        self.assertFalse(GENRES_JS.exists(), "genres.js volvió: la lista curada debe seguir fuera")
+        src = RAIZ / "frontend" / "src"
+        for ruta in sorted(src.rglob("*")):
+            if ruta.is_file() and ruta.suffix in (".js", ".jsx"):
+                with self.subTest(fichero=str(ruta.relative_to(src))):
+                    self.assertNotIn(
+                        "CATALOG_GENRES",
+                        ruta.read_text(encoding="utf-8", errors="ignore"),
+                    )
 
 
 if __name__ == "__main__":

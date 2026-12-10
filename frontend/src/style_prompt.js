@@ -1,5 +1,6 @@
-/** Selection provenance stays separate from editable details and derived prose. */
-export const emptyStyleSelection = () => ({ main_style: null, influence_styles: [], include_descriptions: true });
+/** Selection provenance stays separate from editable details and derived prose.
+ *  Vocabulario único (1.3.97): sin papel de descripciones del catálogo. */
+export const emptyStyleSelection = () => ({ main_style: null, influence_styles: [] });
 
 const same = (left, right) => String(left ?? '').trim().toLowerCase() === String(right ?? '').trim().toLowerCase();
 
@@ -32,14 +33,14 @@ export function stylePromptRequest(prompt, selection = emptyStyleSelection(),
 export function stylePromptKey(request) { return JSON.stringify(request); }
 
 /**
- * Papeles del estilo: principal, matices y ficha de descripción.
+ * Papeles del estilo: principal y matices.
  *
  * En «Por pistas» la pista hereda del prompt general papel por papel: lo que
  * el usuario no toca en la pista sigue viniendo del general; lo que toca
  * manda en la pista. Un papel tocado queda en la pista: si lo quitas, no
  * vuelve a insertarse solo.
  */
-export const emptyTouchedRoles = () => ({ main: false, influence: false, descriptions: false });
+export const emptyTouchedRoles = () => ({ main: false, influence: false });
 
 /** Papeles que cambian entre dos selecciones efectivas. */
 export function touchedRoles(before, after) {
@@ -48,14 +49,13 @@ export function touchedRoles(before, after) {
   return {
     main: !same(left.main_style, right.main_style),
     influence: !sameList(left.influence_styles ?? [], right.influence_styles ?? []),
-    descriptions: Boolean(left.include_descriptions) !== Boolean(right.include_descriptions),
   };
 }
 
 /**
  * El estilo que ve y puede tocar el usuario en una pista.
  *
- * La herencia va PAPEL POR PAPEL: principal, matices y ficha. Lo que el
+ * La herencia va PAPEL POR PAPEL: principal y matices. Lo que el
  * usuario no toca en la pista sigue viniendo del prompt general; lo que toca
  * pasa a ser de la pista y manda ahí. Un papel tocado no vuelve a heredarse.
  *
@@ -71,9 +71,6 @@ export function effectiveTrackSelection(own, touched, global) {
   return {
     main_style: roles.main ? (mine.main_style ?? null) : (base.main_style ?? null),
     influence_styles: (roles.influence || roles.main) ? ownInfluence : [...(base.influence_styles ?? [])],
-    include_descriptions: roles.descriptions
-      ? Boolean(mine.include_descriptions)
-      : (base.include_descriptions ?? true),
   };
 }
 
@@ -95,16 +92,12 @@ export function applyTrackAction(own, touched, global, action) {
   const roles = {
     main: previousRoles.main || changed.main,
     influence: previousRoles.influence || changed.influence,
-    descriptions: previousRoles.descriptions || changed.descriptions,
   };
   const next = {
     main_style: roles.main ? (after.main_style ?? null) : (own?.main_style ?? null),
     influence_styles: roles.influence
       ? [...(after.influence_styles ?? [])]
       : [...(own?.influence_styles ?? [])],
-    include_descriptions: roles.descriptions
-      ? Boolean(after.include_descriptions)
-      : (own?.include_descriptions ?? true),
   };
   return { own: next, touched: roles, effective: effectiveTrackSelection(next, roles, global) };
 }
