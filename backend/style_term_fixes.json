@@ -1,5 +1,5 @@
 {
-  "_doc": "Palabras que el traductor NLLB 600M midió mal el 2026-10-16, el 2026-10-21 y el 2026-10-22 (sin bombo -> without bombo; sin bombos -> without bombs) y el 2026-12-09 («bajo profundo» -> «deep bay»; «techno con bajo profundo y bombo potente» -> «techno with bass depth y bomb powerful»). Se aplican solo después de traducir, si el texto de origen contiene la frase española y el inglés contiene la palabra equivocada. Una caption ya inglesa no pasa por aquí. La frase española más larga gana: «doble bombo» no se trata como un «bombo» suelto, y «bajo profundo» gana a «bajo». «batería» y «bateria» son la misma palabra con o sin tilde. «bajo» solo se corrige en contexto musical (bajo + adjetivo/«sin bajo»/«con bajo»): «bajo el agua» se traduce «bajo» y no se toca.",
+  "_doc": "Palabras que el traductor NLLB 600M midió mal el 2026-10-16, el 2026-10-21 y el 2026-10-22 (sin bombo -> without bombo; sin bombos -> without bombs) y el 2026-12-09 («bajo profundo» -> «deep bay»; «techno con bajo profundo y bombo potente» -> «techno with bass depth y bomb powerful») y el 2026-12-10 («bombo distorsionado» -> «twisted pump»/«distorted boom»; «bombos distorsionados» -> «pumps»; «batería» en frase larga -> «bass drum»; «al fondo» -> «at the bottom»; «entrada clara» en frase -> «clear input»; «bajo profundo» en el endpoint -> «deep bottom»). Se aplican solo después de traducir, si el texto de origen contiene la frase española y el inglés contiene la palabra equivocada. Una caption ya inglesa no pasa por aquí. La frase española más larga gana: «doble bombo» no se trata como un «bombo» suelto, y «bajo profundo» gana a «bajo». «batería» y «bateria» son la misma palabra con o sin tilde. «bajo» solo se corrige en contexto musical (bajo + adjetivo/«sin bajo»/«con bajo»): «bajo el agua» se traduce «bajo» y no se toca.",
   "fixes": [
     {"source": "doble bombo", "wrong": "double bumpers", "right": "double kicks"},
     {"source": "doble bombo", "wrong": "double bumper", "right": "double kick"},
@@ -11,6 +11,9 @@
     {"source": "batería", "wrong": "battery", "right": "drums"},
     {"source": "bateria", "wrong": "batteries", "right": "drums"},
     {"source": "bateria", "wrong": "battery", "right": "drums"},
+    {"source": "batería", "wrong": "bass drum", "right": "drums"},
+    {"source": "bateria", "wrong": "bass drum", "right": "drums"},
+    {"source": "bombos", "wrong": "pumps", "right": "kicks"},
     {"source": "bombos", "wrong": "bumpers", "right": "kicks"},
     {"source": "bombos", "wrong": "bumper", "right": "kicks"},
     {"source": "bombos", "wrong": "bombs", "right": "kicks"},
@@ -18,11 +21,16 @@
     {"source": "bombo", "wrong": "bumper", "right": "kick"},
     {"source": "bombo", "wrong": "bombs", "right": "kicks"},
     {"source": "bombo", "wrong": "bomb", "right": "kick"},
+    {"source": "bombo", "wrong": "pump", "right": "kick"},
+    {"source": "bombo", "wrong": "boom", "right": "kick"},
     {"source": "bombo", "wrong": "bombo", "right": "kick"},
+    {"source": "entrada", "wrong": "input", "right": "intro"},
+    {"source": "al fondo", "wrong": "at the bottom", "right": "in the background"},
     {"source": "bajo profundo", "wrong": "deep bay", "right": "deep bass"},
     {"source": "bajo profundo", "wrong": "bass depth", "right": "deep bass"},
     {"source": "bajo profundo", "wrong": "depth", "right": "deep bass"},
     {"source": "bajo profundo", "wrong": "under deep", "right": "deep bass"},
+    {"source": "bajo profundo", "wrong": "deep bottom", "right": "deep bass"},
     {"source": "bajo potente", "wrong": "low potency", "right": "powerful bass"},
     {"source": "bajo potente", "wrong": "under potent", "right": "powerful bass"},
     {"source": "bajos", "wrong": "under", "right": "bass"},
@@ -42,5 +50,13 @@
     {"source": "sin palmas", "wrong": "without palms", "right": "without claps"},
     {"source": "sin cuerdas", "wrong": "without ropes", "right": "without strings"},
     {"source": "sin pandereta", "wrong": "without a bracelet", "right": "without a tambourine"}
+  ],
+  "suspect_terms": [
+    {"source_words": ["bombo", "bombos"], "forms": ["boom", "booms", "pump", "pumps", "bomb", "bombs"], "message": "Tu «{source}» puede haber salido como «{found}»; si querías el golpe del bombo, escribe «kick»."},
+    {"source_words": ["batería", "bateria"], "forms": ["bass drum", "bass drums"], "message": "Tu «{source}» puede haber salido como «{found}» (gran caja); si querías la batería completa, escribe «drums»."},
+    {"source_words": ["entrada", "entradas"], "forms": ["input", "inputs"], "message": "Tu «{source}» puede haber salido como «{found}»; si querías la entrada musical, escribe «intro»."},
+    {"source_words": ["al fondo"], "forms": ["at the bottom"], "message": "«al fondo» puede haber salido como «{found}» (posición), no como fondo de la mezcla; escribe «in the background»."},
+    {"source_words": ["bajo profundo"], "forms": ["deep bottom"], "message": "Tu «bajo profundo» puede haber salido como «{found}»; escribe «deep bass»."},
+    {"source_words": ["bombo", "bombos", "batería", "bateria", "guitarra", "guitarras"], "forms": ["bombo", "bombos", "bateria", "guitarra", "guitarras"], "message": "«{found}» quedó en español en la frase que recibe el motor; revísala antes de lanzar."}
   ]
 }

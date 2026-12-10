@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import threading
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -224,6 +225,91 @@ def correct_translated_terms(source: str, english: str, settings: AppSettings | 
             lambda match: " " * len(match.group(0)), remaining
         )
     return result
+
+
+@lru_cache(maxsize=8)
+def _suspect_terms(path: str) -> tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            "Los avisos del traductor no se leen. "
+            "No se envía el estilo sin pasar esas palabras al inglés."
+        ) from exc
+    rows = data.get("suspect_terms") if isinstance(data, dict) else None
+    if rows is None:
+        return ()
+    if not isinstance(rows, list):
+        raise ValueError(
+            "Los avisos del traductor no tienen source_words, forms y message. "
+            "No se envía el estilo sin pasar esas palabras al inglés."
+        )
+    parsed: list[tuple[tuple[str, ...], tuple[str, ...], str]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError(
+                "Los avisos del traductor no tienen source_words, forms y message. "
+                "No se envía el estilo sin pasar esas palabras al inglés."
+            )
+        words = row.get("source_words")
+        forms = row.get("forms")
+        message = row.get("message")
+        if not (isinstance(words, list) and words
+                and all(isinstance(item, str) and item.strip() for item in words)
+                and isinstance(forms, list) and forms
+                and all(isinstance(item, str) and item.strip() for item in forms)
+                and isinstance(message, str) and "{found}" in message):
+            raise ValueError(
+                "Los avisos del traductor no tienen source_words, forms y message. "
+                "No se envía el estilo sin pasar esas palabras al inglés."
+            )
+        parsed.append((tuple(str(item).strip() for item in words),
+                       tuple(str(item).strip() for item in forms), str(message)))
+    return tuple(parsed)
+
+
+def _strip_accents(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text or "")
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn").lower()
+
+
+def translation_warnings(source: str, english: str,
+                         settings: AppSettings | None = None) -> list[str]:
+    """Avisos en español si la traducción deja una forma sospechosa medida.
+
+    Las formas y los mensajes viven en el catálogo de datos
+    (`style_term_fixes.json`), no en este código. Solo avisa: nunca
+    bloquea ni reescribe. Una caption ya inglesa no avisa porque su
+    palabra española de origen no está en el texto que la pidió.
+    """
+    chosen = settings or get_settings()
+    path = _require_file(
+        _path(chosen.style_translation.term_fixes),
+        "el fichero de correcciones del traductor",
+    )
+    rows = _suspect_terms(str(path))
+    source_norm = _strip_accents(source)
+    english_norm = _strip_accents(english)
+    warnings: list[str] = []
+    for words, forms, message in rows:
+        matched_source = next(
+            (word for word in words
+             if _term_pattern(_strip_accents(word)).search(source_norm)),
+            None,
+        )
+        if matched_source is None:
+            continue
+        matched_form = next(
+            (form for form in forms
+             if _term_pattern(_strip_accents(form)).search(english_norm)),
+            None,
+        )
+        if matched_form is None:
+            continue
+        warning = message.format(source=matched_source, found=matched_form)
+        if warning not in warnings:
+            warnings.append(warning)
+    return warnings
 
 
 def _vocab_lines() -> set[str]:

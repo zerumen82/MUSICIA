@@ -76,7 +76,7 @@ from prompt_enhancer import (
 )
 from prompt_style import analyze_prompt, known_exclusion_spans, style_caption
 from prompt_style import MIN_LENGTH as PROMPT_MIN_LENGTH
-from style_translator import style_for_engine, translate_style_details
+from style_translator import style_for_engine, translate_style_details, translation_warnings
 from genre_glossary import (
     VOCAB_PATH,
     combine as glossary_combine,
@@ -1560,6 +1560,9 @@ async def _prepare_ai_preview(request: AiRemixRequest):
             f"No se pudo medir el groove de la fuente ({groove_error}); "
             "se usará la duración y el BPM disponibles para generar la base."
         )
+    for warning in translation_warnings(request.prompt, generation.prompt or ""):
+        if warning not in prepared.setdefault("warnings", []):
+            prepared["warnings"].append(warning)
     prepared["operations"] = {"mode": request.mode, "source": source.name,
                               "source_kind": request.source_kind,
                               "source_duration_seconds": groove.get("duration_seconds"),
@@ -3301,6 +3304,9 @@ async def music_enhance_prompt(request: EnhancePromptRequest) -> dict[str, Any]:
         if request.prompt.strip() and (request.main_style or known_exclusion_spans(request.prompt)):
             details = await asyncio.to_thread(translate_style_details, request.prompt)
             prepared = enhance_prompt(request.prompt, details_for_engine=details, **options)
+            for warning in translation_warnings(request.prompt, details):
+                if warning not in prepared["warnings"]:
+                    prepared["warnings"].append(warning)
         return prepared
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

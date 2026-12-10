@@ -17,6 +17,7 @@ from style_translator import (
     reset_style_translation_cache,
     stop_style_translation_worker,
     style_for_engine,
+    translation_warnings,
     translation_worker_running,
 )
 
@@ -110,7 +111,7 @@ class CorrectedTermsTest(unittest.TestCase):
     def test_measured_words_change_and_english_battery_does_not(self):
         self.assertEqual(
             correct_translated_terms("Batería suave al fondo", "Soft battery at the bottom"),
-            "Soft drums at the bottom",
+            "Soft drums in the background",
         )
         self.assertEqual(
             correct_translated_terms("baterías suaves", "soft batteries"),
@@ -133,7 +134,7 @@ class CorrectedTermsTest(unittest.TestCase):
         )
         self.assertEqual(
             correct_translated_terms("suave al fondo", "Soft battery at the bottom"),
-            "Soft battery at the bottom",
+            "Soft battery in the background",
         )
         self.assertEqual(
             correct_translated_terms("a car battery", "a car battery"),
@@ -176,6 +177,92 @@ class CorrectedTermsTest(unittest.TestCase):
         self.assertEqual(correct_translated_terms("bajo profundo", once), once)
         self.assertFalse(translation_worker_running())
 
+
+    def test_measured_musical_terms_are_corrected_only_with_spanish_source(self):
+        # Medido el 2026-12-10 (NLLB local): «bombo distorsionado» salía
+        # «twisted pump»/«distorted boom», «bombos» «pumps», «batería» en
+        # frase larga «bass drum», «entrada» «input», «al fondo» «at the
+        # bottom» y «bajo profundo» en el endpoint «deep bottom». Sin
+        # origen español no se toca una caption ya inglesa. Los datos
+        # viven en style_term_fixes.json, no en el código.
+        self.assertEqual(
+            correct_translated_terms("bombo distorsionado", "twisted pump"), "twisted kick")
+        self.assertEqual(
+            correct_translated_terms("bombos distorsionados y potentes",
+                                     "distorted and powerful pumps"),
+            "distorted and powerful kicks")
+        self.assertEqual(
+            correct_translated_terms("hard techno con bombo distorsionado y bajo profundo",
+                                     "hard techno with distorted boom and deep bass"),
+            "hard techno with distorted kick and deep bass")
+        self.assertEqual(
+            correct_translated_terms("sin voz, batería suave al fondo y guitarras eléctricas",
+                                     "no voice, soft bass drum and electric guitars"),
+            "no voice, soft drums and electric guitars")
+        self.assertEqual(
+            correct_translated_terms("bateria suave", "soft bass drum"), "soft drums")
+        self.assertEqual(
+            correct_translated_terms("una entrada clara", "a clear input"), "a clear intro")
+        self.assertEqual(
+            correct_translated_terms("batería suave al fondo", "soft drums at the bottom"),
+            "soft drums in the background")
+        self.assertEqual(
+            correct_translated_terms("hard techno with distorted boom",
+                                     "hard techno with distorted boom"),
+            "hard techno with distorted boom")
+        self.assertEqual(
+            correct_translated_terms("bajo profundo", "deep bottom"), "deep bass")
+        once = correct_translated_terms("bombo distorsionado", "twisted pump")
+        self.assertEqual(correct_translated_terms("bombo distorsionado", once), once)
+        self.assertFalse(translation_worker_running())
+
+
+class SuspectTranslationWarningsTest(unittest.TestCase):
+    def setUp(self):
+        stop_style_translation_worker()
+        reset_style_translation_cache()
+
+    def test_suspect_forms_warn_naming_the_spanish_word(self):
+        warnings = translation_warnings("bombo distorsionado y batería al fondo",
+                                        "twisted pump and bass drum at the bottom")
+        joined = " ".join(warnings)
+        self.assertIn("«bombo»", joined)
+        self.assertIn("«pump»", joined)
+        self.assertIn("«kick»", joined)
+        self.assertIn("«batería»", joined)
+        self.assertIn("«bass drum»", joined)
+        self.assertIn("«at the bottom»", joined)
+        self.assertEqual(len(warnings), len(set(warnings)))
+        self.assertFalse(translation_worker_running())
+
+    def test_entrada_input_warns_and_clean_translation_does_not(self):
+        warnings = translation_warnings("una entrada clara", "a clear input")
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("«entrada»", warnings[0])
+        self.assertIn("«intro»", warnings[0])
+        self.assertEqual(
+            translation_warnings("techno con bajo profundo", "techno with deep bass"), [])
+        self.assertEqual(
+            translation_warnings("hard techno with distorted kick",
+                                 "hard techno with distorted kick"), [])
+
+    def test_leftover_spanish_warns(self):
+        warnings = translation_warnings("bombo potente", "bombo potente")
+        self.assertTrue(any("quedó en español" in warning for warning in warnings))
+        self.assertFalse(translation_worker_running())
+
+    def test_accentless_still_warns(self):
+        warnings = translation_warnings("bateria suave", "soft bass drum")
+        self.assertTrue(any("bass drum" in warning for warning in warnings))
+
+    def test_a_missing_file_blocks_like_the_fixes(self):
+        missing = AppSettings()
+        missing.style_translation.term_fixes = "backend/no-esta-style-term-fixes.json"
+        with self.assertRaisesRegex(ValueError, "correcciones"):
+            translation_warnings("bombo", "boom", missing)
+
+
+class TermFixesFileTest(unittest.TestCase):
     def test_a_missing_or_empty_file_is_not_sent(self):
         missing = AppSettings()
         missing.style_translation.term_fixes = "backend/no-esta-style-term-fixes.json"
@@ -268,6 +355,21 @@ class LocalTranslationTest(unittest.TestCase):
         self.assertEqual(shown.json()["prompt"], result["enhanced"])
         repeated = client.post("/music/enhance_prompt", json=body)
         self.assertEqual(repeated.json(), result)
+
+    def test_endpoint_surfaces_translation_warnings(self):
+        import main
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+
+        client = TestClient(main.app)
+        body = {"prompt": "sin voz y sin guitarras", "main_style": "techno"}
+        aviso = "La traducción puede haber cambiado el sentido de tu detalle."
+        with patch.object(main, "translation_warnings", return_value=[aviso]):
+            warned = client.post("/music/enhance_prompt", json=body)
+        self.assertEqual(warned.status_code, 200, warned.text)
+        result = warned.json()
+        self.assertEqual(result["original"], body["prompt"])
+        self.assertIn(aviso, result["warnings"])
 
     def test_spanish_and_the_mixed_phrase_become_stable_english(self):
         spanish = "Batería suave al fondo"
