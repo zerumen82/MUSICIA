@@ -72,8 +72,6 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 | ID | Deuda | Impacto | Plan |
 |----|-------|---------|------|
 | T3 | El build del frontend no parte el bundle (`manualChunks`); medición vigente 2026-12-16: `frontend/dist/assets/index-d8VnTBpx.js` = 436 KB, un solo chunk | primera carga de la ventana | reevaluar si merece `manualChunks`; cualquier refactor requiere su plan aprobado |
-| T4 | `backend/venv` con pip antiguo (Python 3.10) | avisos e instalaciones lentas | `python -m pip install -U pip` dentro de ese venv, con acuerdo |
-| T5 | pip global del usuario con índice NVIDIA roto (DNS) | ralentiza instalaciones pip del sistema | quitar `extra-index-url` de la config global de pip, con acuerdo |
 
 **Auditoría de código 2026-12-06:** A1–A11 **corregidas y verificadas** el 2026-12-06 (1.3.81, ver `memory.md`); A12 (cifras documentales) actualizada. La tabla conserva el diagnóstico original como referencia:
 
@@ -104,6 +102,8 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 | T10 | Criba B8 de duración estéreo | **Cerrada 2026-11-13**: `screen_continuation_chunk` mide `(fin - inicio) / rate` una sola vez (`backend/remix_project.py`, antes de la región); regresiones mono/estéreo reales en `test_pending_audio_contracts` (`ContinuationFrameDurationTest`). La ruta sigue fuera de R19 |
 | T11 | Aviso de letras que prometía verso/estribillo/puente | **Cerrada 2026-11-14**: el texto engañoso vivía en una rama inalcanzable del endpoint `music_write_lyrics` (las frases del usuario ya retornan antes); se elimina esa rama y queda un único aviso honesto. Regresión nueva `test_the_lyrics_endpoint_never_promises_verse_chorus_or_bridge` que recorre el código fuente del endpoint; focal `test_pending_audio_contracts` 8/8 OK |
 | T12 | Monitor global de Electron en el lanzador | **Cerrada 2026-11-13**: `scripts/open_musicia.ps1` espera solo al PID de Electron que lanzó y a sus hijos directos (líneas 58-67); no hay `Get-Process electron` global y una app ajena no impide el SALIR |
+| T4 | pip antiguo en `backend/venv` (22.2.1, Python 3.10) | **Cerrada 2026-12-16**: actualizado con acuerdo del usuario a `pip 26.3.1` dentro de `backend/venv` |
+| T5 | pip global con índice NVIDIA roto (DNS) en config global y de usuario | **Cerrada 2026-12-16**: eliminado `extra-index-url`/`trusted-host` de `https://pypi.ngc.nvidia.com` en `C:\ProgramData\pip\pip.ini` y `C:\Users\INdaHouse\AppData\Roaming\pip\pip.ini` (con acuerdo); queda solo `pypi.org/simple` |
 | T1 | Mezclador decorativo en pantalla | **Cerrada 2026-12-06**: la pestaña MEZCLA es `MixLab` (ffmpeg) y `Mixer.jsx`, que no se montaba ni importaba, se eliminó. Historia [C1] cerrada por [F1] |
 | T7 | Fail-fast: si el motor no responde, no colgar la petición | Existe en `POST /music/generate` y `/audio/remix/ai` (503 con mensaje). Citada en código pero nunca anotada aquí: se registra el 2026-10-05 |
 | T8 | Pérdida del listener tras trabajo largo (WinError 64 Proactor) | **VERIF. 2026-10-22: no se reprodujo.** El `accept` único fallido registró `Accept failed on a socket` y el bucle (proactor_events.py:838-848) capturó/logueó/según el código la excepción; el listener siguió respondiendo (149/162 `200 OK` posteriores; job enviada a 00:53:27.584; `api4.err.log` = único evento). No se reparó: no había fallo de listener. Se aplica BCD: se anota en `messages.md` como riesgo de concurrencia de sockets, no como bug. |

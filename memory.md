@@ -4947,3 +4947,12 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
 - **sd-tester (rol separado) — PASS**: evidencia ejecutada: `discover -s backend -p test_style_translation.py` → 22/22 OK; comprobación directa de `correct_translated_terms` para las dos formas observadas devolvió `techno drums`.
 - **sd-reviewer (rol separado) — APPROVE**: cambio mínimo en datos JSON + doc; no toca lógica de traducción ni producto. Límite declarado: NLLB es inestable y puede emitir variantes no medidas; la regla cubre las dos formas observadas hoy.
 - **Lecciones**: una corrección de traducción debe medirse contra la salida real antes de añadirse; las reglas de reemplazo completo son frágiles si el modelo varía la frase.
+
+## 2026-12-16 (4) — T4/T5 cerradas (pip venv actualizado, índice NVIDIA roto eliminado)
+
+- **Qué**: con acuerdo explícito del usuario, se actualizó pip en `backend/venv` (T4) y se quitó el `extra-index-url`/`trusted-host` roto de NVIDIA de la config global y de usuario de pip (T5).
+- **Por qué**: deudas técnicas declaradas en `spec/03` (ambas pedían acuerdo).
+- **Resultado**: `backend/venv` pasa de `pip 22.2.1` a `pip 26.3.1` (Python 3.10). `python -m pip config debug` ya no muestra `pypi.ngc.nvidia.com`; quedan solo `index-url=https://pypi.org/simple` y `no-cache-dir` en `C:\ProgramData\pip\pip.ini` y `C:\Users\INdaHouse\AppData\Roaming\pip\pip.ini`.
+- **sd-tester (rol separado) — PASS**: evidencia ejecutada: `pip --version` antes/después en el venv (22.2.1 → 26.3.1) y `python -m pip config debug` sin la entrada NVIDIA.
+- **sd-reviewer (rol separado) — APPROVE**: cambios limitados al venv del proyecto y a las dos configs de pip señaladas por la propia deuda; no se tocaron paquetes del proyecto ni código.
+- **Lecciones**: una deuda “de pip” puede estar duplicada en config global y de usuario; hay que comprobar ambas.
