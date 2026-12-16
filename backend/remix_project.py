@@ -1369,6 +1369,8 @@ class RemixProjectRuntime:
                     result["provenance"][key] = "engine_mode_strength_contract"
                 if (request.repaint_mode or config.repaint_mode) != "balanced":
                     result["provenance"]["repaint_strength"] = "ignored_by_engine_mode"
+                if request.bpm is not None:
+                    result["warnings"].append("Repaint de tramo: el BPM orienta al modelo, pero el resultado puede salir con otro tempo y no se ajusta por DSP automáticamente.")
             if request.scope == "groups":
                 # No hay aún un WAV recombinado. No inventar una ruta existente.
                 result["effective_parameters"]["src_audio_path"] = None
@@ -2602,6 +2604,48 @@ class RemixProjectRuntime:
                         except ValueError:
                             measured = await asyncio.to_thread(self.measure_bpm, staged_output)
                     self.cancelled(job)
+                    # Sin BPM pedido, la medida cruda puede caer en doble/mitad (p. ej. 248
+                    # para una fuente de 124). Si hay BPM de fuente fiable, normalizamos por
+                    # octava solo cuando la versión normalizada queda cerca de esa referencia.
+                    if measured and request.bpm is None and request.scope in {"full", "groups", "region"}:
+                        source_groove = (job.get("source_analysis") or {}).get("groove") or {}
+                        ref = source_groove.get("bpm") or source_groove.get("bpm_measured")
+                        ref_origin = "source_analysis"
+                        if not ref:
+                            try:
+                                import json as _json
+                                src_path = self.find_audio(request.source_name, request.source_kind)
+                                ficha_path = src_path.parent / (src_path.stem + ".ficha.json")
+                                if ficha_path.exists():
+                                    ficha = _json.loads(ficha_path.read_text(encoding="utf-8"))
+                                    ref = ficha.get("bpm_measured") or ficha.get("bpm")
+                                    ref_origin = "source_ficha"
+                            except Exception:
+                                ref = None
+                        raw = measured.get("bpm_measured")
+                        if ref and raw and math.isfinite(float(ref)) and math.isfinite(float(raw)):
+                            normalized = nearest_octave_bpm(float(raw), float(ref))
+                            if abs(normalized - float(ref)) <= config.tempo_verify_tolerance_bpm and abs(normalized - float(raw)) > 1e-9:
+                                measured = {**measured, "bpm_normalized": round(normalized, 3),
+                                            "octave": "double" if normalized < float(raw) else "half",
+                                            "bpm_reference": float(ref),
+                                            "bpm_reference_origin": ref_origin}
+                    # Region con BPM pedido: no se fuerza por DSP (el tramo va incrustado),
+                    # pero sí se normaliza la medida por octava para no reportar 248 en vez de 124.
+                    if measured and request.bpm is not None and request.scope == "region":
+                        raw = measured.get("bpm_measured")
+                        if raw and math.isfinite(float(raw)):
+                            normalized = nearest_octave_bpm(float(raw), float(request.bpm))
+                            if abs(normalized - float(raw)) > 1e-9:
+                                measured = {**measured, "bpm_normalized": round(normalized, 3),
+                                            "octave": "double" if normalized < float(raw) else "half"}
+                            effective = float(measured.get("bpm_normalized") or raw)
+                            if abs(effective - float(request.bpm)) > config.tempo_verify_tolerance_bpm:
+                                warnings = job.setdefault("warnings", [])
+                                notice = (f"Repaint de tramo: el BPM medido ({effective:g}) difiere del pedido ({request.bpm:g}); "
+                                          "en tramo el BPM solo orienta al modelo y no se ajusta por DSP.")
+                                if notice not in warnings:
+                                    warnings.append(notice)
                     if request.bpm is not None and request.scope in {"full", "groups"}:
                         if variant_plan.get("tempo_verification") in ("uncertain_at_mix", "uncertain_after_adjust"):
                             # La mezcla se entrega con su aviso de tempo sin acreditar

@@ -69,3 +69,13 @@ test('executedSummary resume parámetros y resultado sin inventar', () => {
   assert.deepEqual(executedSummary(null), []);
   assert.deepEqual(executedSummary({}), []);
 });
+
+test('executedSummary incluye tarea y fuerza cuando existen', () => {
+  const job = {
+    effective_parameters: { task_type: 'cover', model: 'acestep-v15-sft', audio_cover_strength: 0.2, inference_steps: 50, guidance_scale: 9 },
+    result: {},
+  };
+  assert.deepEqual(executedSummary(job), [
+    'Tarea cover', 'Modelo acestep-v15-sft', '50 pasos', 'Guidance 9', 'Fuerza ref. 0.20',
+  ]);
+});

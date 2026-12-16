@@ -604,6 +604,14 @@ class MusicService:
             warnings.append("Al enviar, el mismo archivo se copia a una ruta temporal admitida por el motor; esa ruta de transporte no cambia el material ni los parámetros.")
         if request.external_voice:
             warnings.append("El motor genera solo la base instrumental; la voz procede del audio original y se mezcla después.")
+        if payload["task_type"] in {"cover", "repaint"}:
+            strength = payload.get("audio_cover_strength")
+            warnings.append(
+                "Este modo usa audio de referencia (cover/repaint): el texto guía el estilo, pero la estructura y el tempo pueden venir del audio. "
+                "Más fuerza = más parecido al original; menos fuerza = más libertad al prompt."
+            )
+            if strength is not None:
+                warnings.append(f"Fuerza de referencia efectiva: {float(strength):g}.")
         if payload["task_type"] == "repaint":
             for key in ("repaint_latent_crossfade_frames", "repaint_wav_crossfade_sec"):
                 provenance[key] = "engine_mode_strength_contract"
@@ -611,8 +619,20 @@ class MusicService:
             if payload["repaint_mode"] != "balanced":
                 provenance["repaint_strength"] = "ignored_by_engine_mode"
                 warnings.append("La fuerza de repaint solo tiene efecto en modo equilibrado.")
+        summary = {
+            "task_type": payload.get("task_type"),
+            "model": payload.get("model"),
+            "cover_strength": payload.get("audio_cover_strength"),
+            "bpm": payload.get("bpm"),
+            "key_scale": payload.get("key_scale"),
+            "duration_seconds": payload.get("audio_duration"),
+            "guidance_scale": payload.get("guidance_scale"),
+            "inference_steps": payload.get("inference_steps"),
+            "batch_size": payload.get("batch_size"),
+            "seed": payload.get("seed"),
+        }
         return {"effective_parameters": payload, "provenance": provenance, "warnings": warnings,
-                "effective_prompt": request.prompt}
+                "effective_prompt": request.prompt, "summary": summary}
 
     async def submit(self, request: GenerationRequest) -> tuple[str, str]:
         """Envía la generación al motor y devuelve (task_id, estado inicial)."""

@@ -30,6 +30,17 @@ import VoiceBackingPanel from './VoiceBackingPanel';
 const field = 'px-2 py-1.5 bg-transparent border border-[var(--line)] outline-none focus:border-[var(--acc-line)] text-[12px] min-w-0';
 const mediaUrl = (url, name) => url ? new URL(url, API_BASE_URL).href : api.audioUrl(name);
 const SEQUENCE_STYLE_PLACEHOLDER = 'Estilo común a todos los pasos (opcional).';
+const COVER_STRENGTH_PRESETS = [
+  { id: 'free', label: 'Más libre (prompt)', value: 0.1 },
+  { id: 'balanced', label: 'Equilibrado', value: 0.35 },
+  { id: 'faithful', label: 'Más fiel al original', value: 0.6 },
+];
+const SCOPE_MECHANISM = {
+  full: 'Mecanismo: cover (reestilo) sobre la canción completa. El audio original condiciona la estructura; el prompt guía el estilo. Ajusta la fuerza abajo para dar más peso al prompt.',
+  region: 'Mecanismo: repaint solo en el tramo seleccionado. Conserva el contexto alrededor; el prompt compite con el audio existente.',
+  groups: 'Mecanismo: separa en 4 pistas, transforma las elegidas con cover y remezcla. La obediencia depende de la pista y de la separación.',
+  sequence: 'Mecanismo: pasos encadenados (repaint/cover por tramo). Cada paso hereda el anterior; cambios globales se acumulan o se diluyen.',
+};
 const TEMPO_TEXT = {
   full: 'Cada variante se mide y se ajusta al BPM pedido con DSP local, sin cambiar el tono. Si la medición es incierta, el remix mostrará el error.',
   region: 'En un tramo, el BPM orienta al motor; el audio generado puede tener otro tempo.',
@@ -427,13 +438,16 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
   }, []);
   const update = (name, value) => setControls((current) => ({ ...current, [name]: value }));
   const bounds = (name) => capabilities?.parameters?.[name];
-  const range = (name, label) => {
+  const range = (name, label, help = '') => {
     const limits = bounds(name);
     if (!limits || controls[name] == null) return null;
-    return <label key={name} className="flex items-center gap-3 flex-wrap"><span className="label">{label}</span>
-      <input aria-label={label} type="range" min={limits.min} max={limits.max} step={limits.step ?? 'any'} value={controls[name]} disabled={busy}
-        onChange={(event) => update(name, Number(event.target.value))} className="flex-1 min-w-[100px]" />
-      <span className="mono text-[11px]">{Number(controls[name]).toFixed(2)}</span></label>;
+    return <div key={name} className="flex flex-col gap-1">
+      <label className="flex items-center gap-3 flex-wrap"><span className="label">{label}</span>
+        <input aria-label={label} type="range" min={limits.min} max={limits.max} step={limits.step ?? 'any'} value={controls[name]} disabled={busy}
+          onChange={(event) => update(name, Number(event.target.value))} className="flex-1 min-w-[100px]" />
+        <span className="mono text-[11px]">{Number(controls[name]).toFixed(2)}</span></label>
+      {help && <p className="mono text-[11px] text-[var(--faint)]">{help}</p>}
+    </div>;
   };
   const poll = async (id, read) => {
     currentJob.current = id;
@@ -711,6 +725,7 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
     <RemixScopeSelector fileName={fileName} duration={duration} action={action} setAction={setAction} setSolo={setSolo} capabilities={capabilities} busy={busy} grooveBusy={grooveBusy} error={error} scopeWhy={scopeWhy} />
     {remixing && !advanced && <p className="mono text-[11px] text-[var(--faint)]">Más opciones (voz, referencia tímbrica, semilla, parámetros del motor) están en el desplegable «Avanzado» al final.</p>}
     {remixing && <p className="text-[13px] leading-snug text-[var(--muted)]" data-material-origin-note>{MATERIAL_ENTRY_NOTE}</p>}
+    {remixing && SCOPE_MECHANISM[scope] && <p className="mono text-[11px] text-[var(--faint)]" data-scope-mechanism>{SCOPE_MECHANISM[scope]}</p>}
     {remixing && scope === 'groups' && <p className="mono text-[11px] text-[var(--faint)]" data-voice-backing-note>
       Por pistas rehace o quita partes dentro del original. Si quieres CONSERVAR TU VOZ y poner música nueva debajo, abre «ACOMPAÑAMIENTO NUEVO» en la subida o usa el panel de voz+base en BIBLIOTECA.
     </p>}
@@ -749,7 +764,18 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
     </div>}
     {remixing && needsStyle && promptsReady && !requestError && scope !== 'groups' && scope !== 'sequence' && <StyleEnglish request={payload} source={prompt}
       why="Se muestra el texto efectivo del servidor, con la misma petición que se usa al generar. Los parámetros avanzados modifican cómo lo procesa el motor." />}
-    {remixing && scope !== 'region' && scope !== 'sequence' && needsCover && range('cover_strength', 'FIDELIDAD AL ORIGINAL')}
+    {remixing && scope !== 'region' && scope !== 'sequence' && needsCover && <div className="flex flex-col gap-2" data-cover-strength-control>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="label">LIBERTAD DEL PROMPT / FIDELIDAD AL ORIGINAL</span>
+        <InfoHint label="Qué significa la fuerza">En cover/repaint el motor recibe audio de referencia. Fuerza baja = más libertad al prompt. Fuerza alta = se parece más al audio original. Si tu prompt no se obedece, prueba bajando la fuerza.</InfoHint>
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        {COVER_STRENGTH_PRESETS.map((preset) => <button key={preset.id} type="button" disabled={busy}
+          onClick={() => update('cover_strength', preset.value)}
+          className={`px-2 py-1 text-[11px] border ${Number(controls.cover_strength) === preset.value ? 'border-[var(--acc-line)] text-[var(--text)]' : 'border-[var(--line)] text-[var(--muted)]'}`}>{preset.label}</button>)}
+      </div>
+      {range('cover_strength', 'FIDELIDAD AL ORIGINAL', 'Valor efectivo enviado al motor (0-1). Más bajo = más libertad al prompt; más alto = más fiel al audio. El valor por defecto viene de la configuración.')}
+    </div>}
     {remixing && scope !== 'sequence' && <label className="flex gap-3 items-center flex-wrap"><span className="label">{scope === 'groups' ? 'BPM COMÚN' : 'BPM'}</span><input aria-label="BPM del remix" type="number" min={bounds('bpm')?.min} max={bounds('bpm')?.max} step="1" value={bpm} disabled={busy} placeholder="Mantener original" onChange={(event) => setBpm(event.target.value)} className={`${field} w-44`} /></label>}
     {remixing && scope === 'sequence' && <div className="flex flex-col gap-2">
       <p className="text-[13px] text-[var(--muted)]">El tempo lo mide el servidor sobre el original: los cortes caen en compases completos. Si la medición no es fiable, indica el BPM original revisado.</p>

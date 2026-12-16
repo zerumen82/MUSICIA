@@ -53,14 +53,25 @@ export default function VoiceBackingPanel({ fileName, sourceKind, duration, capa
       <label className="flex flex-col gap-1 max-w-md">
         <span className="label">BASE DE LA MÚSICA NUEVA</span>
         <select aria-label="Base de la música nueva" value={baseMode} disabled={busy} onChange={(event) => setBaseMode(event.target.value)} className="desk-select">
-          <option value="prompt">Solo el texto (el prompt manda)</option>
-          <option value="cover">Cover del instrumental (conserva armonía)</option>
+          <option value="prompt">Solo el texto (el prompt manda más)</option>
+          <option value="cover">Cover del instrumental (conserva armonía/tempo del audio)</option>
         </select>
+        <p className="mono text-[11px] text-[var(--faint)]">
+          {baseMode === 'cover'
+            ? 'Cover = reestiliza el instrumental separado: conserva más la base original y obedece menos al prompt. Si pides otro BPM, se estira el instrumental (puede sonar procesado).'
+            : 'Solo texto = genera la base desde cero (text2music): suele obedecer mejor al prompt y al BPM pedido, pero puede alejarse más del original.'}
+        </p>
       </label>
       <div className="flex gap-3 flex-wrap">
         <label className="label">MINUTOS <input aria-label="Minutos de la base con voz original" type="number" step="any" min="0" disabled={busy} value={minutes} onChange={(event) => setMinutes(event.target.value)} placeholder={duration ? (duration / SECONDS_PER_MINUTE).toFixed(2) : 'Duración original'} className={`${field} w-36`} /></label>
         <label className="label">BPM <input aria-label="BPM de la base con voz original" type="number" min={capabilities?.parameters?.bpm?.min} max={capabilities?.parameters?.bpm?.max} value={bpm} disabled={busy} onChange={(event) => setBpm(event.target.value)} placeholder="Tempo original" className={`${field} w-36`} /></label>
-        {baseMode === 'cover' && <label className="label" title="Más = más fiel a los acordes y la melodía originales; menos = más libertad de estilo. Vacío = 0,5.">FUERZA COVER <input aria-label="Fuerza del cover de la base con voz original" type="number" min="0" max="1" step="0.05" value={strength} disabled={busy} onChange={(event) => setStrength(event.target.value)} placeholder="auto (0,5)" className={`${field} w-36`} /></label>}
+        {baseMode === 'cover' && <div className="flex flex-col gap-1">
+          <label className="label" title="Más = más fiel a los acordes y la melodía originales; menos = más libertad de estilo. Vacío = valor de configuración.">FUERZA COVER <input aria-label="Fuerza del cover de la base con voz original" type="number" min="0" max="1" step="0.05" value={strength} disabled={busy} onChange={(event) => setStrength(event.target.value)} placeholder="auto (config)" className={`${field} w-36`} /></label>
+          <div className="flex gap-1 flex-wrap">
+            {[{l:'Más libre',v:'0.1'},{l:'Equilibrado',v:'0.35'},{l:'Más fiel',v:'0.6'}].map(p => <button key={p.v} type="button" disabled={busy} onClick={() => setStrength(p.v)} className={`px-2 py-0.5 text-[10px] border ${strength===p.v ? 'border-[var(--acc-line)] text-[var(--text)]' : 'border-[var(--line)] text-[var(--muted)]'}`}>{p.l}</button>)}
+          </div>
+          <span className="mono text-[10px] text-[var(--faint)]">Más bajo = más libertad al prompt. Más alto = más parecido al instrumental.</span>
+        </div>}
         <label className="label">SEMILLA <input aria-label="Semilla de la base con voz original" type="number" min={capabilities?.parameters?.seed?.min} max={capabilities?.parameters?.seed?.max} step="1" value={seed} disabled={busy} onChange={(event) => setSeed(event.target.value)} placeholder="Aleatoria" className={`${field} w-36`} /></label>
         <label className="label flex flex-col gap-1" title="Más = más obediencia al prompt">GUIDANCE
           <input aria-label="Guidance de la base con voz original" type="range" min={0} max={30} step={0.5} value={guidance === '' ? 7 : Number(guidance)} disabled={busy} onChange={(event) => setGuidance(event.target.value)} className="w-48" />

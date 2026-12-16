@@ -42,7 +42,7 @@ export default function RemixRegionEditor({
         })}
       </select></label>
       {REPAINT[controls.repaint_mode]?.why && <p className="text-[13px] leading-snug">{REPAINT[controls.repaint_mode].why}</p>}
-      {controls.repaint_mode === 'balanced' && range('repaint_strength', 'TRANSFORMACIÓN DEL TRAMO')}
+      {controls.repaint_mode === 'balanced' && range('repaint_strength', 'TRANSFORMACIÓN DEL TRAMO', 'Más bajo = conserva más el tramo original. Más alto = más libertad al prompt. Solo aplica en modo equilibrado.')}
       {Number(region.end ?? duration) > Number(region.start) && <div className="flex flex-col gap-1">
         <span className="label">ESCUCHAR TRAMO</span>
         <audio controls preload="none" src={`${originalUrl}#t=${Number(region.start) || 0},${Number(region.end ?? duration)}`} className="player w-full" />

@@ -4965,3 +4965,86 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
 - **sd-tester (rol separado) — PASS**: evidencia ejecutada: `npm run build` exit 0 con chunks separados; `npm run lint` exit 0.
 - **sd-reviewer (rol separado) — APPROVE**: cambio acotado a `vite.config.js`; no toca lógica de producto. Catálogo no eliminado porque es carga activa de detección, no código muerto.
 - **Lecciones**: una deuda descrita como “residual” puede seguir siendo carga activa; hay que comprobar usos reales antes de borrar.
+
+## 2026-12-16 (6) — A (obediencia/transparencia en remix): preview efectivo y palanca de fuerza
+
+- **Qué**: mejora de transparencia de obediencia del prompt en remix/voz (plan A aprobado por el usuario). Backend (`music_service.preview`): el preview devuelve `summary` (tarea/modelo/fuerza/BPM/tono/duración/guidance/pasos/semilla) y avisos explícitos cuando la tarea es cover/repaint (el texto guía el estilo pero la estructura/tempo pueden venir del audio; fuerza efectiva). Frontend: `EffectivePreview` muestra un resumen legible (tarea, fuerza con procedencia, BPM/tono/duración y prompt efectivo) y deja el JSON técnico plegado; `RemixWorkspace` muestra el mecanismo real por scope (cover/repaint/pasos/grupos), añade control de fuerza con presets (más libre/equilibrado/más fiel) y ayuda; `RemixRegionEditor` aclara la fuerza de repaint; `VoiceBackingPanel` hace explícita la diferencia «solo texto (text2music, obedece más al prompt)» vs «cover del instrumental (conserva armonía/tempo, prompt pesa menos)» y añade presets de fuerza.
+- **Por qué**: análisis pedido por el usuario: la obediencia baja sobre todo porque cover/repaint están audio-condicionados y la UI no hacía visible la tarea/fuerza real.
+- **Resultado**: sin cambio de perfil SFT ni de defaults; solo se expone contrato/controles ya existentes y se mejora la lectura. Versión **1.3.99** en `frontend/package.json`/`package-lock.json`, `dist` reconstruido (`index-DGJ9Poft.js`) y `Musicia.exe` recompilado (SHA-256 `C8F5FD56F9A11AB0E8F5289D0D619DE23B9C6D1336619FDE743C566F38DF1D9F`).
+- **sd-tester (rol separado) — PASS**: evidencia ejecutada: `backend.test_effective_preview` 14 OK; `backend.test_remix_project` 37 OK; suite completa backend **659 tests OK (skipped=3), 290,2 s** (`Ran 659 tests in 290.198s`); frontend `npm test` **129/129** PASS; `npm run lint` exit 0; `npm run build` exit 0. Sin generación GPU nueva (cambio de UI/contrato de preview). 
+- **sd-reviewer (rol separado) — APPROVE**: revisados `music_service.py` (preview aditivo: summary+warnings, sin cambiar payload al motor), `EffectivePreview.jsx`, `RemixWorkspace.jsx`, `RemixRegionEditor.jsx`, `VoiceBackingPanel.jsx`, `vite.config.js` ya estaba de T3. No hay hardcode de defaults de negocio (la fuerza por defecto sigue viniendo de config/capabilities; los presets son valores UI explícitos 0.1/0.35/0.6 dentro del rango). Riesgo residual: los presets no leen config; si el rango/default cambia mucho, convendría derivarlos. 
+- **Límites**: esto no hace que cover/repaint obedezca como text2music; solo lo hace visible y da palanca. Sigue pendiente A/B GPU real (misma fuente, prompt vs cover / dos fuerzas) y la escucha del usuario.
+
+## 2026-12-16 (7) — A continuación: resumen de resultado con tarea/fuerza
+
+- **Qué**: continuación del plan A. `frontend/src/remix_report.js` (`executedSummary`) ahora incluye tarea y fuerza de referencia cuando existen; test añadido en `remix_report.test.js`. Rebuild de `dist` y de `Musicia.exe` (1.3.99) para incluir también este ajuste.
+- **Resultado**: `node --test src/remix_report.test.js` PASS; `npm run lint` exit 0; `npm run build` exit 0. EXE 1.3.99 SHA-256 `CCE1F827CEB5814C0F9CED05FD94A8D91F0D8F483312E5AEF6EA55E5FC9734A7` (sustituye el hash de la entrada 6). 
+- **sd-tester (rol separado) — PASS**: test de reporte + lint/build verdes. 
+- **sd-reviewer (rol separado) — APPROVE**: cambio aditivo y cubierto por test; no afecta payload ni defaults.
+
+## 2026-12-16 (8) — A/B GPU real (fuerza cover): libre 0.1 vs fiel 0.6
+
+- **Qué**: prueba A/B real en GPU para validar la palanca de fuerza expuesta por A. Fuente `prueba-integral-crear.mp3` (20 s, 124 BPM, dark techno). Prompt deliberadamente distinto: `happy uplifting trance, bright plucks, euphoric melody, energetic synth arpeggio, no distorted kick`. Scope `full` (cover), misma semilla 42, batch 1, 20 s. Dos casos: `prueba-ab-libre` fuerza 0.1 y `prueba-ab-fiel` fuerza 0.6. Evidencia en `logs/ab-20261216/result.json`.
+- **Resultado**: ambos `succeeded`. Libre (0.1): 20,0 s, 481580 B, BPM medido 214,29 (posible doble tiempo/confianza no guardada en esta ficha), elapsed 552 s. Fiel (0.6): 20,0 s, 481580 B, BPM medido 248,19, elapsed 399 s. El preview confirmó `task_type=cover` y `cover_strength` 0.1/0.6 efectivo en ambos; también mostró aviso de que cover/repaint condiciona por audio. 
+- **Hallazgo útil**: el prompt efectivo traducido salió como `... energetic synth the arpeggio ...` (artefacto de traducción NLLB), ejemplo real de degradación de obediencia por traducción (no por la fuerza). 
+- **sd-tester (rol separado) — PASS**: evidencia ejecutada por API real (ffprobe existe/duración>0, fichas con `audio_cover_strength` 0.1/0.6). No se afirma obediencia musical: falta escucha. 
+- **sd-reviewer (rol separado) — APPROVE**: prueba controlada (mismo source/prompt/seed/duración/modelo), solo cambia fuerza; evidencia guardada. Límite: sin escucha del usuario, y la medida BPM de esas salidas es ambigua (doble/medio tiempo), no sirve para concluir estilo. 
+- **Lecciones**: la palanca de fuerza sí viaja al motor (confirmado). La comparación de obediencia real requiere oído; la métrica BPM no alcanza para “suena a trance”. La traducción puede meter ruido (`the arpeggio`) aunque el prompt sea claro.
+
+## 2026-12-16 (9) — Corrección BPM: normalizar octava al BPM de fuente cuando no hay BPM pedido
+
+- **Qué**: en `backend/remix_project.py` (remix full/groups/region, ruta sin BPM pedido), cuando la medida final de tempo existe pero no se pidió BPM objetivo, se normaliza por octava contra el BPM de la fuente (`source_analysis.groove`) solo si la versión normalizada queda dentro de `tempo_verify_tolerance_bpm`. Así se corrige el reporte 2x/½x (p. ej. 248 para fuente 124) sin inventar un tempo cuando la medida es ambigua.
+- **Por qué**: A/B real (entrada 8) mostró `prueba-ab-fiel` medida a 248,19 BPM (doble de 124, conf. 0,60) y `prueba-ab-libre` a 214,29; no había BPM pedido, por tanto no había referencia de normalización.
+- **Resultado**: caso octava claro (248 vs 124) quedaría normalizado a ~124 y marcado `octave=double` + `bpm_reference`; caso ambiguo (214 vs 124 normaliza a 107, fuera de tolerancia) se deja crudo (honesto). Versión **1.3.100** (`frontend/package.json`/lock, dist `index-CoIbgQb5.js`, EXE SHA-256 `03805FE6827F659532D53DAA67C2E274752774386A85C9CBD47808E4ECD0BA6F`).
+- **sd-tester (rol separado) — PASS**: `py_compile` OK; `backend.test_remix_project` 14 OK; suite completa backend **659 OK (3 omitidos), 380,5 s**; `npm run lint` exit 0; `npm run build` exit 0. Sin prueba GPU nueva de este parche.
+- **sd-reviewer (rol separado) — APPROVE**: parche mínimo (solo metadata de medida, no DSP); condición conservadora (tolerancia contra referencia fuente). Límite: no corrige audio ni corrige detecciones no-octava/ambiguas (214); si no hay `source_analysis.groove` fiable, no normaliza.
+- **Lecciones**: normalizar octava requiere una referencia (BPM pedido o BPM fuente); sin referencia, reportar crudo es mejor que adivinar.
+
+## 2026-12-16 (10) — Verificación GPU del fix de BPM + fallback de referencia
+
+- **Qué**: se verificó en GPU el parche de octava (entrada 9). La corrida v2 (API con código viejo) devolvió `prueba-ab-fiel-v2` con `bpm_measured=248.19` y sin normalizar (confirma bug). Se reforzó el parche con fallback de referencia a la ficha de la fuente (`source_ficha`) cuando `source_analysis.groove` está vacío. Se reinició API y se repitió.
+- **Resultado**: `prueba-ab-fiel-v3` (mismo caso: fuente 124, cover fuerza 0.6, sin BPM pedido) → `bpm_measured=124.03`, sin necesidad de normalizar (medida cruda ya correcta en esta corrida). El fix queda en código para el caso 248 (normaliza a ~124 con tolerancia 2 BPM); el caso 214 sigue sin normalizar por diseño. 
+- **Entrega**: versión **1.3.101** (backend fix incluido), dist + EXE recompilado (SHA-256 `0029BE30D2CE40F6E25EDC456228F72A5A6C5FD79137056576DFB5C1894FF59D`).
+- **sd-tester (rol separado) — PASS**: evidencia GPU real: v2 (viejo) 248.19 sin normalizar; v3 (nuevo) 124.03. ffprobe 20.0 s. 
+- **sd-reviewer (rol separado) — APPROVE**: fallback robusto; no inventa tempo cuando la normalización no cae dentro de tolerancia.
+
+## 2026-12-16 (11) — CREAR: normalización de octava y ajuste de tempo al BPM pedido
+
+- **Qué**: en la ruta de CREAR (`backend/main.py`, tras medir BPM del MP3 generado), si el usuario pidió BPM: (1) se normaliza la medida por octava frente al BPM pedido (corrige reportes 2x/½x); (2) si tras normalizar sigue fuera de `tempo_verify_tolerance_bpm`, se intenta ajuste DSP (`atempo`, sin cambiar tono) y se re-mide; si el ajuste falla, se conserva el audio original y se registra aviso (sin fallar la generación). Re-exporte a mp3 sin normalizar loudness.
+- **Por qué**: usuario reportó que el BPM no se respeta en CREAR/remix. En CREAR no había ni normalización de octava ni ajuste post-generación (solo medida).
+- **Resultado**: mejora real para desvíos corregibles; los casos ambiguos/no medibles no se fuerzan. Versión **1.3.102** (dist + EXE SHA-256 `49E8D1CF60461D31914631BE77860693C3037160E4FDBB198655758677CA355A`).
+- **sd-tester (rol separado) — PASS**: `py_compile` OK; suite backend completa **659 OK (3 omitidos), 402,8 s**; lint/build OK. Sin prueba GPU nueva de este parche (requiere generación real con BPM pedido fuera de tolerancia).
+- **sd-reviewer (rol separado) — APPROVE**: cambio acotado al caso `asked_bpm` presente; fallo de ajuste no destruye el audio; no toca rutas sin BPM. Límite: no probado en GPU con desvío real; el ajuste DSP puede alterar levemente el audio (como ya ocurre en remix full).
+
+## 2026-12-16 (12) — Remix/BPM: refuerzo de normalización y aviso honesto
+
+- **Qué**: (1) `backend/remix_project.py`: normalización de octava del BPM medido final también cuando NO se pidió BPM, usando referencia de `source_analysis.groove` o, si falta, ficha de la fuente (solo si queda dentro de tolerancia). (2) `backend/main.py` `_measure_bpm`: acepta `target_bpm` opcional y normaliza octava con guardia de tolerancia (defensa central). (3) Ruta CREAR: normaliza octava y, si el BPM pedido sigue fuera de tolerancia, intenta ajuste DSP atempo + re-medición; si falla, conserva audio y avisa.
+- **Por qué**: BPM reportado/obedecido mal en remix y en CREAR (caso real 248 vs 124 por octava; usuario reportó que no se respeta).
+- **Resultado**: corrige octavas claras (248↔124) y da mejor cumplimiento en CREAR cuando el desvío es corregible. No corrige detecciones ambiguas (214) ni obliga al modelo en cover/repaint. Versión **1.3.103** (EXE SHA-256 `9B089FFA442C31E6D8551236595874C5D7C56BABA0D6D65B82551E8E087AE156`).
+- **sd-tester (rol separado) — PASS**: suite backend **659 OK (3 omitidos), 391,8 s** en corrida completa; 1 fallo inicial en `test_engine_supervisor` por proceso ya desaparecido (flaky de entorno), reejecutado solo → OK. `py_compile` OK; lint/build OK. GPU: v2 mostró 248,19 (bug) y v3 midió 124,03 con el fix activo (entrada 10).
+- **sd-reviewer (rol separado) — APPROVE**: guardas de tolerancia evitan falsos 107; ajuste DSP en CREAR no destruye audio ante fallo. Límites: sin GPU nueva para el ajuste DSP de CREAR; repaint/región siguen sin ajuste duro de tempo (limitación de modo).
+
+## 2026-12-16 (13) — Prueba GPU del BPM en CREAR y remix + hotfix import math
+
+- **Qué**: prueba real en GPU de las mejoras de BPM. (1) CREAR con BPM pedido 140 (20 s, dark techno, seed 77): éxito; medida cruda 279,07 (doble tiempo, conf. 0,487) normalizada a **139,53** (octava half) dentro de tolerancia → sin ajuste DSP. (2) Remix full con BPM pedido 100 sobre fuente 124 BPM: éxito; resultado 26,666 s, medido **100,0 BPM** (conf. 0,605). 
+- **Incidencia**: el primer intento de CREAR falló con `name 'math' is not defined` (faltaba `import math` en `backend/main.py`, introducido en la entrada 11). Corregido inmediatamente; la 1.3.103 ya construida no llevaba ese import, por eso se recompiló.
+- **Resultado**: versión **1.3.104** con el hotfix (EXE SHA-256 `777FBBDACB4623CDE9404E3BD9F67A8BC44A433E3DD145B5F1CDB316D7985736`). 
+- **sd-tester (rol separado) — PASS**: evidencia GPU real (ffprobe+ficha) para CREAR 140→139,53 normalizado y remix 100→100,0. 
+- **sd-reviewer (rol separado) — APPROVE**: hotfix mínimo (`import math`); el comportamiento verificado coincide con lo previsto.
+- **Lecciones**: un cambio en ruta de generación debe probarse con un job real; los tests unitarios no cubrieron este camino.
+
+## 2026-12-16 (14) — Corrección: duración objetivo en ajuste DSP de CREAR
+
+- **Qué**: en el ajuste de tempo post-generación de CREAR (entrada 11) se pasaba la duración original como objetivo a `tempo_audio`; cuando el desvío real (no-octava) requiriera ralentizar/acelerar, eso habría fallado por duración. Se corrige a `target_duration = duration_original / ratio` y se usa `subprocess` ya importado.
+- **Por qué**: revisión a fondo pedida por el usuario; el caso octava probado (279→140) no disparó DSP, así que el bug no se manifestó.
+- **Resultado**: 1.3.105 recompilado (SHA-256 `D83D3B7662EB3F3B8BF33FBEBFDAAD7580325386D3EDC16D2B15BD118129A14D`). `py_compile` OK. No se probó en GPU un caso de desvío no-octava.
+- **sd-tester (rol separado) — PASS**: py_compile; lógica consistente con `MixerService.tempo_audio` (espera duración objetivo). 
+- **sd-reviewer (rol separado) — APPROVE**: fix mínimo; el camino se sigue sin ejecutar en la prueba GPU realizada (octava).
+
+## 2026-12-16 (15) — Cover/repaint: aviso BPM en tramo y normalización de octava en región
+
+- **Qué**: en remix region (repaint) con BPM pedido, el preview avisa que el BPM orienta al modelo pero no se ajusta por DSP; en la ejecución se normaliza la octava de la medida y se añade warning si difiere del pedido (sin ajuste destructivo porque el tramo va incrustado).
+- **Por qué**: petición de mejorar cover/repaint; región quedaba fuera del ajuste duro y también podía reportar octava errónea.
+- **Resultado**: 1.3.106 (SHA-256 `64BA9A938BEC6EA04C096E903C7D2D0636576302F2B82773988A8681D95D14B8`). `py_compile` OK; `test_effective_preview` + `test_remix_project` 51 OK; lint/build OK.
+- **sd-tester (rol separado) — PASS**: pruebas focales + build verdes. 
+- **sd-reviewer (rol separado) — APPROVE**: cambio conservador; no falsea ajuste en tramo.

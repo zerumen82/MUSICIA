@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -736,12 +737,13 @@ def _read_ficha(audio_path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _measure_bpm(path: Path) -> dict[str, Any] | None:
+def _measure_bpm(path: Path, target_bpm: float | None = None) -> dict[str, Any] | None:
     """BPM real del MP3 (spec/02 [M3]). None si no hay tempo claro.
 
     La medición es auxiliar en las rutas de generación habituales: si no se
     puede medir, se intenta con analyze_audio (menos preciso) y, si tampoco,
-    se devuelve None sin inventar un BPM.
+    se devuelve None sin inventar un BPM. Si hay target_bpm, normaliza por
+    octava cuando la versión normalizada queda cerca del objetivo.
     """
     try:
         groove = detect_groove(path)
@@ -753,19 +755,31 @@ def _measure_bpm(path: Path) -> dict[str, Any] | None:
             analysis = analyze_audio(path)
             bpm = analysis.get("bpm")
             if bpm:
-                return {
+                result = {
                     "bpm_measured": round(float(bpm), 2),
                     "bpm_confidence": 0.0,
                     "beat_clock_bpm": round(float(bpm), 2),
                     "beat_clock_origin": "analysis_fallback",
                 }
+                if target_bpm and math.isfinite(float(target_bpm)):
+                    normalized = nearest_octave_bpm(float(bpm), float(target_bpm))
+                    if abs(normalized - float(bpm)) > 1e-9 and abs(normalized - float(target_bpm)) <= settings.remix.tempo_verify_tolerance_bpm:
+                        result["bpm_normalized"] = round(normalized, 3)
+                        result["octave"] = "double" if normalized < float(bpm) else "half"
+                return result
         except (ValueError, OSError, RuntimeError, CouldntDecodeError) as fallback_exc:
             logger.warning(f"Sin BPM por análisis para {path.name}: {fallback_exc!r}")
         return None
-    return {
+    result = {
         "bpm_measured": round(float(groove["bpm"]), 2),
         "bpm_confidence": round(float(groove.get("confidence") or 0), 3),
     }
+    if target_bpm and math.isfinite(float(target_bpm)):
+        normalized = nearest_octave_bpm(float(result["bpm_measured"]), float(target_bpm))
+        if abs(normalized - float(result["bpm_measured"])) > 1e-9 and abs(normalized - float(target_bpm)) <= settings.remix.tempo_verify_tolerance_bpm:
+            result["bpm_normalized"] = round(normalized, 3)
+            result["octave"] = "double" if normalized < float(result["bpm_measured"]) else "half"
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -914,11 +928,61 @@ async def _finalize_generation(job_id: str) -> None:
             # opcional: si falla, la ficha se queda sin campos (no se inventa).
             measured = await asyncio.to_thread(_measure_bpm, output_path)
             _throw_if_cancelled(job)
+            asked_bpm = job.get("bpm")
+            if measured and asked_bpm:
+                raw = measured.get("bpm_measured")
+                if raw and math.isfinite(float(raw)) and math.isfinite(float(asked_bpm)):
+                    normalized = nearest_octave_bpm(float(raw), float(asked_bpm))
+                    if abs(normalized - float(asked_bpm)) <= settings.remix.tempo_verify_tolerance_bpm and abs(normalized - float(raw)) > 1e-9:
+                        measured = {**measured, "bpm_normalized": round(normalized, 3),
+                                    "octave": "double" if normalized < float(raw) else "half"}
+                    else:
+                        measured = {**measured, "bpm_normalized": round(normalized, 3)}
+                    effective = float(measured.get("bpm_normalized") or raw)
+                    if abs(effective - float(asked_bpm)) > settings.remix.tempo_verify_tolerance_bpm:
+                        ratio = float(asked_bpm) / effective
+                        if MIN_TEMPO_RATIO <= ratio <= MAX_TEMPO_RATIO:
+                            adjusted = output_path.with_name(f"{output_path.stem}-tempo.wav")
+                            try:
+                                if index == 0:
+                                    log_event(f"Ajustando BPM a {asked_bpm:g} (medido {effective:g})…")
+                                    job["phase"] = "Ajustando el tempo al BPM pedido"
+                                target_duration = (duration_ms / 1000) / ratio
+                                await asyncio.to_thread(MixerService.tempo_audio, output_path, adjusted, ratio, target_duration, settings.remix)
+                                # reexportar a mp3 en el mismo destino (sin normalizar loudness)
+                                mastered = output_path.with_name(f"{output_path.stem}-tempo.mp3")
+                                await asyncio.to_thread(lambda: subprocess.run(
+                                    ['ffmpeg', '-y', '-v', 'error', '-i', str(adjusted), '-codec:a', 'libmp3lame', '-b:a', '192k', str(mastered)],
+                                    check=True, capture_output=True))
+                                mastered.replace(output_path)
+                                adjusted.unlink(missing_ok=True)
+                                duration_ms = await music.verify_audio(output_path)
+                                _throw_if_cancelled(job)
+                                remeasured = await asyncio.to_thread(_measure_bpm, output_path)
+                                if remeasured:
+                                    raw2 = remeasured.get("bpm_measured")
+                                    if raw2 and math.isfinite(float(raw2)):
+                                        norm2 = nearest_octave_bpm(float(raw2), float(asked_bpm))
+                                        remeasured = {**remeasured, "bpm_normalized": round(norm2, 3),
+                                                      "tempo_adjusted": True, "tempo_adjust_ratio": round(ratio, 6)}
+                                    measured = remeasured
+                                else:
+                                    measured = {**measured, "tempo_adjusted": True, "tempo_adjust_ratio": round(ratio, 6)}
+                            except Exception as tempo_exc:
+                                for p in (adjusted, output_path.with_name(f"{output_path.stem}-tempo.mp3")):
+                                    p.unlink(missing_ok=True)
+                                logger.warning(f"No se pudo ajustar BPM de {output_path.name}: {tempo_exc}")
+                                if index == 0:
+                                    log_event(f"Aviso: no se pudo ajustar el tempo ({tempo_exc})")
+                        elif index == 0:
+                            log_event(f"Aviso: BPM medido {effective:g} lejos de {asked_bpm:g} (ratio fuera de rango); se conserva el audio")
             if index == 0:
                 if measured:
+                    shown = measured.get('bpm_normalized') or measured.get('bpm_measured')
+                    conf = measured.get('bpm_confidence', 0) or 0
                     log_event(
-                        f"Tempo medido: {measured['bpm_measured']:g} bpm "
-                        f"(seguridad {measured['bpm_confidence'] * 100:.0f}%)"
+                        f"Tempo medido: {shown:g} bpm "
+                        f"(seguridad {conf * 100:.0f}%)"
                     )
                 else:
                     log_event("Tempo: sin medición fiable (la ficha no lleva BPM medido)")

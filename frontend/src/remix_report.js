@@ -63,10 +63,14 @@ export function executedSummary(job) {
   if (!job) return [];
   const params = job.effective_parameters ?? {};
   const rows = [];
+  if (params.task_type) rows.push(`Tarea ${params.task_type}`);
   if (params.model) rows.push(`Modelo ${params.model}`);
   if (params.batch_size) rows.push(`Lote ${params.batch_size}`);
   if (params.inference_steps) rows.push(`${params.inference_steps} pasos`);
   if (Number.isFinite(Number(params.guidance_scale))) rows.push(`Guidance ${params.guidance_scale}`);
+  const strength = params.audio_cover_strength ?? params.cover_strength;
+  if (strength != null && Number.isFinite(Number(strength))) rows.push(`Fuerza ref. ${Number(strength).toFixed(2)}`);
+  if (params.repaint_mode) rows.push(`Repaint ${params.repaint_mode}`);
   if (job.result?.preserved_groups?.length) rows.push(`Conservadas: ${job.result.preserved_groups.join(', ')}`);
   if (job.result?.material_origin) rows.push(`Material: ${job.result.material_origin}`);
   return rows;
