@@ -13,4 +13,18 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('wavesurfer')) return 'vendor-wavesurfer';
+          if (id.includes('/tone/') || id.includes('\\tone\\')) return 'vendor-tone';
+          if (id.includes('framer-motion')) return 'vendor-motion';
+          if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) return 'vendor-react';
+          return 'vendor';
+        },
+      },
+    },
+  },
 })

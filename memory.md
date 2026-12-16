@@ -4956,3 +4956,12 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
 - **sd-tester (rol separado) — PASS**: evidencia ejecutada: `pip --version` antes/después en el venv (22.2.1 → 26.3.1) y `python -m pip config debug` sin la entrada NVIDIA.
 - **sd-reviewer (rol separado) — APPROVE**: cambios limitados al venv del proyecto y a las dos configs de pip señaladas por la propia deuda; no se tocaron paquetes del proyecto ni código.
 - **Lecciones**: una deuda “de pip” puede estar duplicada en config global y de usuario; hay que comprobar ambas.
+
+## 2026-12-16 (5) — T3 cerrada (manualChunks en Vite) y catálogo residual aclarado
+
+- **Qué**: se añadió `manualChunks` en `frontend/vite.config.js` para partir el bundle (vendor-react+scheduler, vendor-wavesurfer, vendor-tone, vendor-motion, vendor). Se aclaró en el reporte que `style_catalog.json` / `style_description()` / `without_catalog_descriptions()` no son residuo eliminable: los usa `prompt_style.py` para detección/exclusiones y los tests/frontend (mood_clauses).
+- **Por qué**: deuda T3 y petición de cerrar deudas técnicas.
+- **Resultado**: `npm run build` OK (3 chunks JS: 45/188/207 KB; antes 1 chunk de 436 KB), sin warning circular; `npm run lint` exit 0. No se tocó versión ni se reconstruyó EXE (cambio interno de build; `dist/` ignorado).
+- **sd-tester (rol separado) — PASS**: evidencia ejecutada: `npm run build` exit 0 con chunks separados; `npm run lint` exit 0.
+- **sd-reviewer (rol separado) — APPROVE**: cambio acotado a `vite.config.js`; no toca lógica de producto. Catálogo no eliminado porque es carga activa de detección, no código muerto.
+- **Lecciones**: una deuda descrita como “residual” puede seguir siendo carga activa; hay que comprobar usos reales antes de borrar.
