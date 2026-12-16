@@ -3,7 +3,7 @@
 > Lo que aquí aparece **declarado** no es un stub oculto: es deuda reconocida
 > con plan. Lo peligroso es lo que NO está aquí y debería estar.
 >
-> Sincronizado el 2026-11-11. Auditoría técnica VALIDADA en su alcance ejecutado: 11 correcciones APPROVE + tester PASS, 466 backend (464 PASS/2 omitidos), frontend 77/lint/build, 20 fuentes coincidentes y escenarios UI/API/audio/arranque/parada reales. Evidencias `logs/audit-ui-20261111/`. R9/R10/B6/B7/Q2/R18 integrales conservan sus criterios abiertos; no se convierte la cobertura ejecutada en validación musical o usabilidad universal.
+> Sincronizado el 2026-12-16. La auditoría técnica del 2026-11-11 sigue validada en su alcance ejecutado: 11 correcciones APPROVE + tester PASS, 466 backend (464 PASS/2 omitidos), frontend 77/lint/build, 20 fuentes coincidentes y escenarios UI/API/audio/arranque/parada reales (evidencias `logs/audit-ui-20261111/`). Cifras vigentes del producto 1.3.98 al 2026-12-16: **659 backend (656 PASS/3 omitidos)** y **129 frontend**, lint/build verdes (`logs/suite-review-20261216.log`). R9/R10/B6/B7/Q2/R18 integrales conservan sus criterios abiertos; no se convierte la cobertura ejecutada en validación musical o usabilidad universal.
 
 ## Estado consolidado — 2026-11-11, auditoría técnica validada y deudas conservadas
 
@@ -55,7 +55,9 @@ Durante la auditoría inicial API y motor estaban apagados. La prueba posterior 
 
 ## Deudas técnicas (abiertas)
 
-**Cobertura documental del glosario (B9c, 2026-11-12):** el vocabulario contiene 178.572 etiquetas, no definiciones. Usuario aprueba fichas editoriales exactas de Musicia respaldadas en fuentes y la primera ampliación `techno hard house`; implementación/verificación en curso. Las etiquetas sin ficha propia siguen sin descripción, con disponibilidad visible y aviso; no heredar recetas de géneros vecinos ni prometer cobertura total. `acid jazz` es un control de esa ausencia, no una nueva ficha autorizada. Fuentes/plan/evidencia en `logs/glossary-20261112/`; no cambia prioridades de pendientes anteriores.
+**Cobertura documental del glosario (B9c, 2026-11-12) — superada el 2026-12-10 (1.3.97):** la decisión posterior del usuario fija un único vocabulario, el del modelo (`genres_vocab.txt`, 178.572 líneas literales). Se retiraron del prompt y de la UI las descripciones editoriales y la lista curada; el GLOSARIO ofrece etiquetas literales, no definiciones. No queda deuda de fichas editoriales; no reintroducirlas sin una nueva decisión. Fuentes/plan/evidencia histórica en `logs/glossary-20261112/`.
+
+**Entregas 1.3.96–1.3.98 (2026-12-09/10):** vocabulario único del modelo, estirado del instrumental en cover al BPM pedido dentro de `generation.vocal_base_cover_stretch_max_ratio` (1.35) y avisos no bloqueantes del traductor desde `style_term_fixes.json`. Estado técnico al 2026-12-16: 659 backend (3 omitidos) y 129 frontend, lint/build verdes. Límites abiertos: sin generación GPU nueva con el estirado ni escucha; vocabulario único no probado con GPU; los avisos solo cazan formas catalogadas y «al fondo» puede perderse sin aviso. Detalle en `memory.md` 2026-12-09/10 y spec/02 [R29].
 
 **Secuencia de pasos (R20, 2026-11-12) — lo que queda declarado:**
 

@@ -35,7 +35,7 @@ En cuatro consultas/análisis de `backend/main.py`, plan/groove/análisis de sub
 
 ### Preparación de estilos B9b (plan aprobado 2026-10-21)
 
-La UI conserva por separado detalles propios, `main_style`, `influence_styles` e `include_descriptions`. `/music/enhance_prompt` prepara una descripción con predominio del principal e influencias secundarias; valida etiquetas literales y exclusiones contra el texto original, traduce sus detalles por separado y compone después las partes inglesas. Omite descripciones de catálogo incompatibles y, conservadoramente, recetas cuyas exclusiones no pueda contrastar. Las plantillas residen en los datos del catálogo. Los matices no autorizan introducir sus instrumentos ni porcentajes ficticios.
+La UI conserva por separado detalles propios, `main_style` e `influence_styles`; `include_descriptions` se acepta por compatibilidad y **se ignora**. `/music/enhance_prompt` compone el papel del principal y los matices desde plantillas y tus detalles traducidos; valida etiquetas literales del vocabulario del modelo y exclusiones contra el texto original. Desde 1.3.97 no se añade ninguna descripción editorial de Musicia al prompt ni se ofrece lista curada: el único vocabulario de estilos es `genres_vocab.txt` (línea literal). Los matices no autorizan introducir sus instrumentos ni porcentajes ficticios.
 
 El resultado derivado no sobrescribe el campo del usuario ni vuelve a usarse como fuente de selecciones. La preparación se identifica por todas sus entradas; una respuesta anterior no habilita el envío actual. Crear, Remix y campos de grupo consumen ese mismo contrato. El texto efectivo se traduce por el preparador existente de preview/generación, conservando su igualdad; los parámetros de tempo, tono y compás siguen separados. Las peticiones antiguas sin selección conservan su contrato. B9b tiene cierre técnico del 21/10; las correcciones de herencia por papel y exclusiones se verificaron el 22/10 y la selección/glosario/prompt efectivo de UI volvió a verificarse el 26/10 (`logs/fix-review-20261026/ui-run-02/result.json`). Audio A/B válido no equivale a aprobación artística ni al cierre integral R9/R10; la escucha y el caso musical de negaciones por pistas siguen pendientes.
 
@@ -141,7 +141,7 @@ Intermedios de proyecto sin pérdida, exportación final y ficha con fuente/dige
 | `mixer_service.py` | ffmpeg: cuadre, atempo/adelay/loudnorm, loop, tempo, crossfade y grupos |
 | `audio_analysis.py`, `audio_service.py` | medición DSP y ganancia/fade/recorte |
 | `prompt_style.py`, `prompt_enhancer.py`, `genre_glossary.py` | catálogo/opciones reales y borradores optativos; el cuadro conserva el texto |
-| `style_translator.py`, `style_translator_worker.py`, `nllb_languages.json`, `style_term_fixes.json` | el estilo pasa a inglés en local antes del envío; la letra no se traduce; batería/bombo mal traducidos se corrigen con el fichero |
+| `style_translator.py`, `style_translator_worker.py`, `nllb_languages.json`, `style_term_fixes.json` | el estilo pasa a inglés en local antes del envío; la letra no se traduce; correcciones medidas y avisos no bloqueantes para formas sospechosas |
 | `main.py` | rutas, preparación de peticiones/preview, jobs/cancelación, fichas y UI estática |
 
 | Frontend | Responsabilidad |

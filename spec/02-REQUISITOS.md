@@ -1088,6 +1088,8 @@ El usuario ha elegido explícitamente **un estilo principal y los demás como ma
 
 ## [B9c] Fichas documentadas del glosario — aprobado 2026-11-12, en implementación
 
+**Sustitución (2026-12-10, 1.3.97):** la decisión posterior del usuario («no pueden haber dos vocabularios… solo debe haber el del modelo») retira las descripciones editoriales del prompt y de la UI y deja el GLOSARIO como líneas literales de `genres_vocab.txt`. Los criterios 2 y 3 de esta historia quedan **históricos**: ya no se aplica ni se muestra una ficha de Musicia. Se conserva la historia y su evidencia; no reintroducir descripciones sin una nueva decisión.
+
 **Petición:** al elegir `techno hard house`, el motor recibe solo `Predominantly techno hard house.` y no su descripción. Diagnóstico reproducido por funciones y cuatro POST reales, sin confundir etiqueta válida con ficha descriptiva. Usuario elige «Descripciones documentadas» y aprueba explícitamente el plan y la primera ficha: «Aprobar el plan y la ficha (recomendado)».
 
 **Alcance aprobado:** fichas exactas de Musicia basadas en fuentes, diferenciadas de definiciones oficiales del fabricante. Primera ampliación: `techno hard house` con caption `A high-energy electronic track with a steady four-on-the-floor rhythm, hard kicks, driving basslines and hypnotic synth patterns.`. Es una síntesis editorial aceptada por el usuario de ejemplos documentados de sus componentes, no una definición publicada del híbrido. Fuentes: ejemplo local ACE-Step `examples/text2music/example_179.json`, revisión `ca1e85fe9430179831e6bc6be790c332190a3866`, y SHARP/Function Loops `https://www.functionloops.com/hard-house.html` (leída 2026-11-12). Informe/plan/evidencia en `logs/glossary-20261112/`.
@@ -1398,3 +1400,14 @@ La app no autoriza ni publica nada: la diferencia es de derechos sobre el materi
 - [x] La descripción de IDENTIFY ya nace en formato del modelo (1.3.37): lo mostrado = lo copiado = lo pegable; sin sufijo «Género: » ni botón duplicado.
 - [x] Frontend 116/116, ESLint y build verdes; las utilidades del tooltip quedan en el CSS servido.
 - [ ] Verificación de hover y legibilidad en la ventana real (Electron) y lectura del usuario: pendiente; no se acredita por los tests.
+
+### [R29] Vocabulario único, cover estirado y avisos de traducción — 1.3.96–1.3.98 (2026-12-09/10)
+
+**Como** usuario, **quiero** que el prompt use solo el vocabulario del modelo, que el cover respete el BPM pedido cuando sea posible y que la app avise si el traductor puede haber cambiado el sentido, **para** dejar de componer con descripciones propias y no ocultar la ruta efectiva.
+
+**Decisiones y criterios implementados:**
+- [x] Vocabulario único (1.3.97): el GLOSARIO sirve las líneas literales de `genres_vocab.txt`; no hay lista curada ni descripciones editoriales. `include_descriptions`/`exclusion_source` se aceptan por compatibilidad y se ignoran; `applied_descriptions` siempre vacío. El texto libre del usuario, sus detalles traducidos y los controles BPM/tono/duración se conservan.
+- [x] Cover con tempo (1.3.96): en modo voz con base `cover`, si el BPM objetivo difiere del medido y la ratio cae dentro de `generation.vocal_base_cover_stretch_max_ratio` (1.35), el instrumental separado se estira con `atempo` antes del cover; la ratio se declara en pasos, job y ficha. Fuera del límite se publica al tempo de la fuente, marcado.
+- [x] Avisos de traducción (1.3.98): las correcciones y los avisos viven solo en `backend/style_term_fixes.json` (`corrected_terms`/`suspect_terms`); `translation_warnings()` los expone en `/music/enhance_prompt` y en el preview de remix, sin bloquear. Solo se aplican con origen español; una caption inglesa no se reescribe.
+- [x] Verificación: suites backend 659 (3 omitidos) y frontend 129/129, lint/build verdes al 2026-12-16; evidencia en `logs/suite-20261216.log`, `logs/suite-20261210-traductor.log` y `logs/test-20261209-cover-stretch.log`.
+- [ ] Límites declarados: no hay generación GPU nueva con el estirado del cover ni escucha; el vocabulario único no se ha probado con GPU; «al fondo» puede perderse sin aviso en alguna segmentación y una forma no catalogada solo se caza si coincide con `suspect_terms`.

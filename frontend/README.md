@@ -13,7 +13,7 @@ npm run build
 npm test
 ```
 
-`npm test` ejecuta `node --test "src/**/*.test.js"` (21 ficheros de prueba). `dev` abre el servidor HMR para desarrollo. En producción, FastAPI sirve `dist/` en `http://127.0.0.1:8000`; cada cambio de UI requiere build. `main.cjs` es el proceso principal de Electron y usa `contextIsolation` y sandbox. La ventana se inicia desde la raíz mediante `scripts/open_musicia.ps1`; `start_local.ps1` inicia solo servicios. La X se ignora y SALIR cierra la aplicación y detiene API y motor.
+`npm test` ejecuta `node --test "src/**/*.test.js"` (24 ficheros de prueba). `dev` abre el servidor HMR para desarrollo. En producción, FastAPI sirve `dist/` en `http://127.0.0.1:8000`; cada cambio de UI requiere build. `main.cjs` es el proceso principal de Electron y usa `contextIsolation` y sandbox. La ventana se inicia desde la raíz mediante `scripts/open_musicia.ps1`; `start_local.ps1` inicia solo servicios. La X se ignora y SALIR cierra la aplicación y detiene API y motor.
 
 ## Componentes y criterios
 
