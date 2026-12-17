@@ -5048,3 +5048,25 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
 - **Resultado**: 1.3.106 (SHA-256 `64BA9A938BEC6EA04C096E903C7D2D0636576302F2B82773988A8681D95D14B8`). `py_compile` OK; `test_effective_preview` + `test_remix_project` 51 OK; lint/build OK.
 - **sd-tester (rol separado) — PASS**: pruebas focales + build verdes. 
 - **sd-reviewer (rol separado) — APPROVE**: cambio conservador; no falsea ajuste en tramo.
+
+
+## 2026-12-17 — R30 MVP "Exportar para DAW" (stems WAV + MIDI aproximado)
+
+- **Plan aprobado por usuario** ("apruebo", sesión 2026-12-17): botón en BIBLIOTECA para exportar un paquete DAW (ZIP) con stems WAV Demucs 4 pistas + MIDI transcrito por stem melódico (Basic Pitch) + metadata.json; Basic Pitch en venv propio `backend/basicpitch-venv`; sin .flp/.als; MIDI marcado como aproximado.
+- **PoC previo (evidencia):** `logs/midi-poc/prueba-integral-crear_basic_pitch.mid` + stems en `logs/midi-poc/stems/htdemucs/prueba-integral-crear/` y `logs/midi-poc/bass_basic_pitch.mid` generados con Basic Pitch en venv temporal sobre `backend/outputs/prueba-integral-crear.mp3`. Confirmó viabilidad (stems+MIDI) y límite (MIDI aproximado).
+- **Implementación (1.3.107):**
+  - `backend/daw_export_service.py` (nuevo): `is_available()` + `export_daw()`; separa con `SeparatorService.separate_groups` (htdemucs, 4 stems WAV), transcribe bass/other/vocals con Basic Pitch CLI (`basic-pitch.exe`), empaqueta ZIP + `metadata.json`; limpieza de temp; env `PYTHONUTF8=1`. Fix real durante prueba: usar CLI `basic-pitch.exe` (no `python -m basic_pitch`, que no expone `__main__`).
+  - `backend/config.py`: `DawExportSettings` + `AppSettings.daw_export`; `.zip` añadido a `audio_suffixes` para descarga por `/music/audio/{name}`.
+  - `backend/main.py`: job async `daw_export_jobs` + `POST /audio/export-daw` + `GET /audio/export-daw/status` + `GET /audio/export-daw/{job_id}` + runner `_run_daw_export`; integrado en `_gpu_busy`/historial/side-job views. Fix de integración: se retiró `daw_export_jobs` de la llamada a `RemixProjectRuntime` (había quedado como arg posicional extra por parche y rompía import; corregido).
+  - `frontend/src/api.js`: `exportDawStatus/exportDawJob/exportDaw`.
+  - `frontend/src/components/Library.jsx`: botón `EXPORTAR DAW` (acción por pista) + estado/progreso + enlace de descarga ZIP.
+  - `spec/02-REQUISITOS.md`: [R30] añadido. `.gitignore`: `backend/basicpitch-venv/`.
+- **Evidencia real:**
+  - `backend/venv/Scripts/python.exe -m py_compile backend/daw_export_service.py backend/main.py backend/config.py` → OK.
+  - Exportación real (servicio directo, fuente `backend/outputs/prueba-integral-crear.mp3`, 20 s, ficha bpm=150/G minor): `logs/daw-export-test/poc-daw-daw.zip` (25.116.553 bytes) con `stems/{vocals,drums,bass,other}.wav` + `midi/{vocals,bass,other}.mid` + `metadata.json` (campos fuente/bpm/key/modelos/aviso). Progreso: separar Demucs → transcribir vocals/bass/other → ZIP.
+  - Backend tests focales: `cd backend && ../backend/venv/Scripts/python.exe -m unittest test_separator_status` → **8 OK**.
+  - Backend suite completa: `cd backend && ../backend/venv/Scripts/python.exe -m unittest discover -s . -p "test_*.py"` → **Ran 659 tests in 309.181s, OK (skipped=3)**.
+  - Frontend: `npm run lint` EXIT:0; `npm test` → **130 pass / 0 fail**; `npm run build` → OK.
+  - Versión/build: `frontend/package.json` 1.3.107; `npm run build` OK; `scripts/build_launcher.ps1` → `Musicia.exe` 1.3.107 SHA-256 `F81A9960E030BF379A53F98768F3D488CD6827B7A754993FCD2A6242892F181C`.
+- **Tester (evidencia real ejecutada): PASS** — py_compile OK; export DAW real produjo ZIP válido con 4 stems+3 MIDIs+metadata; separator tests 8 OK; suite backend 659 OK/3 skipped; frontend lint/test/build verdes. Límite no certificado: escucha musical del MIDI en DAW por usuario (MIDI es aproximado por diseño) y UI Electron manual del botón (flujo backend/frontend cubierto por código+build+tests; no se grabó click-through Electron).
+- **Reviewer (revisión de archivos tocados): APPROVE con observaciones** — alcance coherente con plan aprobado; sin hardcode de ruta de usuario en servicio (usa config); venv propio; no rompe contrato existente (endpoint/audio suffix .zip limitado a outputs); cleanup temp en finally; job integrado en busy/historial. Observaciones: (1) MIDI aproximado/no garantizado (ya declarado en UI/metadata/spec); (2) batería no transcrita a MIDI por calidad (por diseño MVP); (3) doble sufijo nombre evitado; (4) no hay test unitario nuevo del endpoint DAW (evidencia real de servicio compensa en este MVP; queda como mejora menor). No hay stubs/fakes.

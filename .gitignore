@@ -2,6 +2,7 @@
 backend/venv/
 backend/acestep-venv/
 backend/demucs-venv/
+backend/basicpitch-venv/
 vendor/
 
 # Motor ACE-Step (se instala aparte, 17 GB con modelos)

@@ -56,6 +56,8 @@ export default function Library({ externalRefresh = 0 }) {
   // medir toda la biblioteca serían N análisis seguidos.
   const [measured, setMeasured] = useState({}); // name -> {bpm, confidence}
   const [measuring, setMeasuring] = useState(null);
+
+  const [daw, setDaw] = useState(null); // {name, phase, zip, error, busy}
   // [M3] Tolerancia (bpm) para enseñar «PEDÍA · SALIÓ»: viene de config,
   // no está escrita en la pantalla. Sin config no se enseña nada.
   const [bpmTolerance, setBpmTolerance] = useState(null);
@@ -73,6 +75,21 @@ export default function Library({ externalRefresh = 0 }) {
   // La octava aceptada al medir no es una diferencia; sin medición no se
   // dice nada (nunca se maquilla).
   const tempoDiff = (item) => libraryTempoDiff(item, bpmTolerance);
+
+  const exportDaw = async (name) => {
+    if (daw?.busy) return;
+    setDaw({ name, phase: 'Preparando…', zip: null, error: null, busy: true });
+    try {
+      const job = await api.exportDaw({ file_name: name, source_kind: 'output' }, (j) => {
+        setDaw((prev) => (prev?.name === name ? { ...prev, phase: j?.phase || j?.progress || prev.phase } : prev));
+      });
+      const zip = job?.output_name || job?.result?.zip || null;
+      setDaw({ name, phase: zip ? 'Listo' : 'Listo', zip, error: null, busy: false });
+      refresh();
+    } catch (e) {
+      setDaw({ name, phase: null, zip: null, error: actionError(e.message), busy: false });
+    }
+  };
 
   // Mide el tempo real de una pista de la biblioteca (botón TEMPO). Complementa
   // [M3]: la medición automática de la ficha no cubre pistas antiguas.
@@ -432,6 +449,10 @@ export default function Library({ externalRefresh = 0 }) {
                       className="btn btn-ghost btn-sm px-2.5" title="Mide el tempo real de esta pista (DSP local)">
                       {measuring === item.name ? <Loader2 size={12} className="animate-spin" /> : null} TEMPO
                     </button>
+                    <button onClick={() => { setMenuName(null); void exportDaw(item.name); }} disabled={daw?.busy}
+                      className="btn btn-ghost btn-sm px-2.5" title="Exporta stems WAV + MIDI (aprox.) para Ableton/FL/Reaper">
+                      {daw?.busy && daw?.name === item.name ? <Loader2 size={12} className="animate-spin" /> : null} EXPORTAR DAW
+                    </button>
                   </div>
                 )}
                 {measured[item.name] && menuName === item.name && (
@@ -450,6 +471,17 @@ export default function Library({ externalRefresh = 0 }) {
                     )}
                   </div>
                 )}
+              {daw?.name === item.name && (daw.busy || daw.error || daw.zip) && (
+                <div className="flex flex-wrap gap-2 pl-14 pt-1 items-center">
+                  {daw.busy && <span className="mono text-[10.5px] text-[var(--acc)]"><Loader2 size={10} className="inline animate-spin mr-1" />{daw.phase || 'Exportando DAW…'}</span>}
+                  {!daw.busy && daw.error && <span className="mono text-[10.5px] text-[var(--warn)]">{daw.error}</span>}
+                  {!daw.busy && daw.zip && (
+                    <a href={api.audioUrl(daw.zip)} download className="mono text-[10.5px] text-[var(--acc)] underline">
+                      BAJAR PAQUETE DAW ({daw.zip})
+                    </a>
+                  )}
+                </div>
+              )}
               </div>
 
               {/* Reproductor inline */}

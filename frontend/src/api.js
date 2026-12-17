@@ -361,6 +361,45 @@ export const api = {
     }
   },
 
+  exportDawStatus: async () => {
+    try {
+      const { data } = await slowClient.get('/audio/export-daw/status')
+      return data
+    } catch (err) {
+      throw new Error(actionError(err.response?.data?.detail || err.message))
+    }
+  },
+
+  exportDawJob: async (jobId) => {
+    try {
+      const { data } = await client.get(`/audio/export-daw/${encodeURIComponent(jobId)}`)
+      return data
+    } catch (err) {
+      throw new Error(actionError(err.response?.data?.detail || err.message))
+    }
+  },
+
+  exportDaw: async (payload, onUpdate) => {
+    try {
+      const { data: started } = await client.post('/audio/export-daw', payload)
+      const jobId = started.job_id
+      onUpdate?.({ phase: 'En cola…' })
+      for (;;) {
+        try {
+          const { data: job } = await client.get(`/audio/export-daw/${jobId}`)
+          onUpdate?.(job)
+          if (job.status === 'succeeded') return job
+          if (job.status === 'failed') throw new Error(job.error || 'La exportación DAW no terminó bien')
+        } catch (err) {
+          if (err?.response?.status === 404) throw err
+        }
+        await new Promise((r) => setTimeout(r, JOB_POLL_INTERVAL_MS))
+      }
+    } catch (err) {
+      throw new Error(actionError(err.response?.data?.detail || err.message))
+    }
+  },
+
   audioUrl: (name) => `${API_BASE_URL}/music/audio/${encodeURIComponent(name)}`,
 
   /** Biblioteca: MP3 reales en backend/outputs/ */

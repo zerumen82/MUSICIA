@@ -1411,3 +1411,13 @@ La app no autoriza ni publica nada: la diferencia es de derechos sobre el materi
 - [x] Avisos de traducción (1.3.98): las correcciones y los avisos viven solo en `backend/style_term_fixes.json` (`corrected_terms`/`suspect_terms`); `translation_warnings()` los expone en `/music/enhance_prompt` y en el preview de remix, sin bloquear. Solo se aplican con origen español; una caption inglesa no se reescribe.
 - [x] Verificación: suites backend 659 (3 omitidos) y frontend 129/129, lint/build verdes al 2026-12-16; evidencia en `logs/suite-20261216.log`, `logs/suite-20261210-traductor.log` y `logs/test-20261209-cover-stretch.log`.
 - [ ] Límites declarados: no hay generación GPU nueva con el estirado del cover ni escucha; el vocabulario único no se ha probado con GPU; «al fondo» puede perderse sin aviso en alguna segmentación y una forma no catalogada solo se caza si coincide con `suspect_terms`.
+
+
+### [R30] Exportar para DAW (stems WAV + MIDI aproximado) — 1.3.107 (2026-12-17)
+
+**Hecho (MVP):** botón "EXPORTAR DAW" en BIBLIOTECA (acción por pista). El backend crea un trabajo asíncrono (`POST /audio/export-daw`, sondeo `GET /audio/export-daw/{job_id}`) que genera un ZIP descargable en `outputs/` con:
+- `stems/` WAV separados con Demucs (`htdemucs`, 4 pistas: vocals/drums/bass/other).
+- `midi/` transcripción por stem melódico con Basic Pitch (`bass.mid`, `other.mid`, `vocals.mid`); la batería se entrega como WAV (no se fuerza MIDI de batería). El MIDI es **transcripción aproximada** (audio→notas), no notas originales del modelo.
+- `metadata.json` (fuente, BPM/tonalidad de ficha si existen, duración, modelos usados, aviso de aproximación).
+
+**Límites:** no genera proyectos propietarios (.flp/.als). Calidad MIDI variable (mejor en bajo/melodía clara; mezclas densas/sintetizadores pueden dar notas extra/faltantes). Requiere `backend/basicpitch-venv` (Basic Pitch/TensorFlow) y `backend/demucs-venv`; si falta, el endpoint de estado/ejecución lo reporta. Sin escucha/validación musical automática.

@@ -510,6 +510,23 @@ class StyleTranslationSettings:
 
 
 @dataclass
+class DawExportSettings:
+    """Exportación para DAW (stems WAV + MIDI transcrito)."""
+
+    # Venv propio (como Demucs) para no meter TensorFlow en backend/venv.
+    venv_python: str = str(BACKEND_DIR / "basicpitch-venv" / "Scripts" / "python.exe")
+    demucs_model: str = "htdemucs"
+    demucs_shifts: int = 1
+    demucs_overlap: float = 0.25
+    # Stems melódicos a transcribir a MIDI (la batería se deja como WAV).
+    midi_stems: list[str] = field(default_factory=lambda: ["bass", "other", "vocals"])
+    # Límite de proceso por transcripción (segundos).
+    transcribe_timeout_seconds: int = 600
+    separate_timeout_seconds: int = 900
+    export_bitrate: str = "192k"
+
+
+@dataclass
 class ProcessLogSettings:
     """Ficheros que el progreso abre al pulsar. Rutas bajo logs/ del proyecto.
 
@@ -534,7 +551,7 @@ class PathsSettings:
     outputs_dir: str = str(BACKEND_DIR / "outputs")
     # Extensiones que /music/audio/{name} puede servir. Una ficha .ficha.json
     # vive en el mismo directorio y no debe salir por la ruta de audio.
-    audio_suffixes: list[str] = field(default_factory=lambda: [".mp3", ".wav"])
+    audio_suffixes: list[str] = field(default_factory=lambda: [".mp3", ".wav", ".zip"])
 
 
 @dataclass
@@ -567,6 +584,7 @@ class AppSettings:
     mixer: MixerSettings = field(default_factory=MixerSettings)
     remix: RemixSettings = field(default_factory=RemixSettings)
     source_analysis: SourceAnalysisSettings = field(default_factory=SourceAnalysisSettings)
+    daw_export: DawExportSettings = field(default_factory=DawExportSettings)
     style_translation: StyleTranslationSettings = field(default_factory=StyleTranslationSettings)
     process_logs: ProcessLogSettings = field(default_factory=ProcessLogSettings)
     paths: PathsSettings = field(default_factory=PathsSettings)

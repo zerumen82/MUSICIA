@@ -2521,6 +2521,8 @@ async def audio_separate_status() -> dict[str, Any]:
 
 separate_jobs: dict[str, dict[str, Any]] = {}
 
+daw_export_jobs: dict[str, dict[str, Any]] = {}
+
 _GPU_ACTIVE = {"queued", "running"}
 
 
@@ -2534,6 +2536,8 @@ def _gpu_busy() -> str | None:
         return "Hay un remix con IA en curso. Espera a que termine antes de usar la GPU."
     if any(job.get("status") in _GPU_ACTIVE or job.get("compute_active") for job in separate_jobs.values()):
         return "Hay una separación en curso. demucs y el motor no caben juntos en 8 GB."
+    if any(job.get("status") in _GPU_ACTIVE or job.get("compute_active") for job in daw_export_jobs.values()):
+        return "Hay una exportación DAW en curso. Espera a que termine."
     return None
 
 
@@ -2616,6 +2620,83 @@ async def audio_separate_status_job(job_id: str) -> dict[str, Any]:
     job = separate_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Esa separación no existe")
+    return _public_side_job(job)
+
+
+class DawExportRequest(BaseModel):
+    file_name: str
+    source_kind: Literal["output", "upload"] = "output"
+    output_name: str | None = None
+
+
+@app.get("/audio/export-daw/status")
+async def audio_export_daw_status() -> dict[str, Any]:
+    from daw_export_service import is_available
+    ok, msg = is_available(settings)
+    return {"available": ok, "message": msg}
+
+
+async def _run_daw_export(job_id: str, source: Path, stem: str) -> None:
+    from daw_export_service import export_daw
+    job = daw_export_jobs[job_id]
+    if job.get("cancelled"):
+        return
+    job["status"] = "running"
+    job["compute_active"] = True
+    _push_event(job, "Preparando exportación DAW")
+    try:
+        ficha = _load_ficha(source)
+        result = await asyncio.to_thread(
+            export_daw, source, settings.outputs_dir, stem, settings, ficha,
+            lambda: bool(job.get("cancelled")),
+            lambda msg: (_push_event(job, msg), job.update(phase=msg)),
+        )
+        _throw_if_cancelled(job)
+        zip_name = result["zip_name"]
+        job["output_name"] = zip_name
+        job["result"] = {"zip": zip_name, **result}
+        job.update(status="succeeded", phase="Lista", error=None)
+        _push_event(job, "Paquete DAW listo")
+    except Exception as exc:  # noqa: BLE001
+        job["elapsed_seconds"] = _live_elapsed(job)
+        if job.get("cancelled"):
+            job.update(status="failed", phase="Cancelado", error=CANCELLED_MESSAGE)
+        else:
+            logger.error(f"Exportación DAW {job_id} falló: {exc}")
+            job.update(status="failed", phase="Error", error=str(exc))
+    job["compute_active"] = False
+    _save_history()
+
+
+@app.post("/audio/export-daw")
+async def audio_export_daw(request: DawExportRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    if (busy := _gpu_busy()):
+        raise HTTPException(status_code=409, detail=busy)
+    source = _find_audio(request.file_name, request.source_kind)
+    stem = _safe_name(request.output_name or Path(request.file_name).stem, "daw-export")
+    stem = Path(stem).stem
+    job_id = uuid.uuid4().hex
+    _remember(daw_export_jobs, job_id, {
+        "job_id": job_id,
+        "status": "queued",
+        "phase": "En cola",
+        "source": source.name,
+        "prompt": source.name,
+        "error": None,
+        "events": [],
+        "started": time.monotonic(),
+        "created_at": _now(),
+    })
+    _push_event(daw_export_jobs[job_id], "En cola")
+    background_tasks.add_task(_run_daw_export, job_id, source, stem)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/audio/export-daw/{job_id}")
+async def audio_export_daw_job(job_id: str) -> dict[str, Any]:
+    job = daw_export_jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Esa exportación no existe")
     return _public_side_job(job)
 
 
@@ -2927,6 +3008,7 @@ def _save_history() -> None:
             "music": [_snapshot_job(_MUSIC_KEPT, j) for j in jobs.values()],
             "remix": [_snapshot_job(_REMIX_KEPT, j) for j in remix_jobs.values()],
             "separate": [_snapshot_job(_SEPARATE_KEPT, j) for j in separate_jobs.values()],
+            "daw_export": [_snapshot_job(_SEPARATE_KEPT, j) for j in daw_export_jobs.values()],
         }
         tmp = HISTORY_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -2949,7 +3031,7 @@ def _load_history() -> None:
         return
     if not isinstance(data, dict):
         return
-    for key, store in (("music", jobs), ("remix", remix_jobs), ("separate", separate_jobs)):
+    for key, store in (("music", jobs), ("remix", remix_jobs), ("separate", separate_jobs), ("daw_export", daw_export_jobs)):
         rows = data.get(key)
         if not isinstance(rows, list):
             continue
@@ -3044,6 +3126,7 @@ async def music_jobs() -> dict[str, Any]:
     views = [_job_view(j) for j in jobs.values()]
     views.extend(_side_job_view(j) for j in remix_jobs.values())
     views.extend(_side_job_view(j) for j in separate_jobs.values())
+    views.extend(_side_job_view(j) for j in daw_export_jobs.values())
     items = sorted(
         views,
         key=lambda j: (order.get(j["status"], 4), j.get("created_at") or ""),
@@ -3091,7 +3174,7 @@ async def cancel_job(job_id: str) -> dict[str, Any]:
     """Para un trabajo en curso (spec/02 [Q2]): se suelta sin descargar nada.
     El motor no ofrece cancelación de tarea; la lease detiene el proceso
     propio cuando la operación cancelada deja de sondear y no hay otra activa."""
-    for store_name, store in (("music", jobs), ("remix", remix_jobs), ("separate", separate_jobs)):
+    for store_name, store in (("music", jobs), ("remix", remix_jobs), ("separate", separate_jobs), ("daw_export", daw_export_jobs)):
         if job_id in store:
             job = store[job_id]
             break
