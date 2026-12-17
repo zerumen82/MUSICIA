@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { api, actionError, isTransportBlip, TRANSPORT_ERROR_CLEAR_MS } from '../api';
 import RemixActions from './RemixActions';
-import { coherenceNote, latestPerVersion } from '../library_status';
+import { coherenceNote, filterLibraryItems, isPart, latestPerVersion } from '../library_status';
 import { libraryTempoDiff, libraryTempoLabel } from '../library_tempo';
 
 const fmtBytes = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`);
@@ -58,6 +58,9 @@ export default function Library({ externalRefresh = 0 }) {
   const [measuring, setMeasuring] = useState(null);
 
   const [daw, setDaw] = useState(null); // {name, phase, zip, error, busy}
+
+  const [q, setQ] = useState('');
+  const [kind, setKind] = useState('all');
   // [M3] Tolerancia (bpm) para enseñar «PEDÍA · SALIÓ»: viene de config,
   // no está escrita en la pantalla. Sin config no se enseña nada.
   const [bpmTolerance, setBpmTolerance] = useState(null);
@@ -78,10 +81,18 @@ export default function Library({ externalRefresh = 0 }) {
 
   const exportDaw = async (name) => {
     if (daw?.busy) return;
-    setDaw({ name, phase: 'Preparando…', zip: null, error: null, busy: true });
+    const stepLabel = (phase) => {
+      const p = String(phase || '').toLowerCase();
+      if (p.includes('separ')) return '1/3 Separando stems…';
+      if (p.includes('transcrib') || p.includes('midi')) return '2/3 Transcribiendo MIDI…';
+      if (p.includes('empaquet') || p.includes('zip')) return '3/3 Empaquetando ZIP…';
+      if (p.includes('cola')) return 'En cola…';
+      return phase || 'Preparando…';
+    };
+    setDaw({ name, phase: 'En cola…', zip: null, error: null, busy: true });
     try {
       const job = await api.exportDaw({ file_name: name, source_kind: 'output' }, (j) => {
-        setDaw((prev) => (prev?.name === name ? { ...prev, phase: j?.phase || j?.progress || prev.phase } : prev));
+        setDaw((prev) => (prev?.name === name ? { ...prev, phase: stepLabel(j?.phase || j?.progress || prev.phase) } : prev));
       });
       const zip = job?.output_name || job?.result?.zip || null;
       setDaw({ name, phase: zip ? 'Listo' : 'Listo', zip, error: null, busy: false });
@@ -118,14 +129,10 @@ export default function Library({ externalRefresh = 0 }) {
   // las anteriores quedan detrás de un botón (petición 2026-12-07: cuatro
   // `sinbpoom-con-voz` seguidos se leían como cuatro copias).
   const [showOldVersions, setShowOldVersions] = useState(false);
-  const isPart = (i) => (
-    i.task_type === 'vocals' || i.task_type === 'instrumental'
-    // Fichas antiguas sin task (o marcadas "remix"): el nombre del stem manda.
-    || /-(base|voces)(-v\d+)?\.mp3$/i.test(i.name)
-  );
   const finals = items.filter((i) => !isPart(i));
   const parts = items.filter(isPart);
-  const visible = showParts ? [...finals, ...parts] : finals;
+  const base = (showParts || kind === 'part') ? [...finals, ...parts] : finals;
+  const visible = filterLibraryItems(base, { q, kind });
   const versions = latestPerVersion(visible);
   const rendered = showOldVersions ? visible : versions.shown;
 
@@ -308,7 +315,19 @@ export default function Library({ externalRefresh = 0 }) {
               <button onClick={exitSelect} className="btn btn-ghost btn-sm px-3"><X size={12} /> CANCELAR SELECCIÓN</button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 ml-auto">
+            <div className="flex items-center gap-2 ml-auto flex-wrap">
+              <input
+                aria-label="Buscar en biblioteca"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Buscar nombre o prompt…"
+                className="desk-input !py-1.5 !text-[12px] w-[220px] max-w-full"
+              />
+              <select aria-label="Filtrar biblioteca" value={kind} onChange={(e) => setKind(e.target.value)} className="desk-select !py-1.5 !text-[12px]">
+                <option value="all">Todo</option>
+                <option value="final">Solo finales</option>
+                <option value="part">Solo piezas</option>
+              </select>
               <button onClick={() => { setSelectMode(true); setMenuName(null); setConfirmDelete(null); }}
                 className="btn btn-ghost btn-sm px-3">SELECCIONAR</button>
               <button onClick={refresh} className="btn btn-ghost btn-sm px-3"><RefreshCw size={12} /> ACTUALIZAR</button>
@@ -380,6 +399,11 @@ export default function Library({ externalRefresh = 0 }) {
                       <span className="mono text-[11px] text-[var(--faint)] truncate block">
                         {[fmtBytes(item.size_bytes), fmtDate(item.modified), libraryTempoLabel(item), TASK_LABEL[item.task_type] ?? item.task_type, item.prompt].filter(Boolean).join(' · ')}
                       </span>
+                      {item.daw_zip && (
+                        <span className="mono text-[10px] text-[var(--acc)] block">
+                          DAW LISTO · <a href={api.audioUrl(item.daw_zip)} download className="underline" onClick={(e) => e.stopPropagation()}>{item.daw_zip}</a>
+                        </span>
+                      )}
                       {/* [M3] «PEDÍA 180 · SALIÓ 170» automático de la ficha.
                           Solo con diferencia ≥ tolerancia de config; sin
                           medición, la línea no existe. */}
@@ -449,9 +473,9 @@ export default function Library({ externalRefresh = 0 }) {
                       className="btn btn-ghost btn-sm px-2.5" title="Mide el tempo real de esta pista (DSP local)">
                       {measuring === item.name ? <Loader2 size={12} className="animate-spin" /> : null} TEMPO
                     </button>
-                    <button onClick={() => { setMenuName(null); void exportDaw(item.name); }} disabled={daw?.busy}
-                      className="btn btn-ghost btn-sm px-2.5" title="Exporta stems WAV + MIDI (aprox.) para Ableton/FL/Reaper">
-                      {daw?.busy && daw?.name === item.name ? <Loader2 size={12} className="animate-spin" /> : null} EXPORTAR DAW
+                    <button onClick={() => { setMenuName(null); void exportDaw(item.name); }} disabled={daw?.busy && daw?.name === item.name}
+                      className="btn btn-ghost btn-sm px-2.5" aria-label="Exportar paquete DAW" title="Exporta stems WAV + MIDI (aprox.) para Ableton/FL/Reaper">
+                      {daw?.busy && daw?.name === item.name ? <Loader2 size={12} className="animate-spin" /> : null} DAW
                     </button>
                   </div>
                 )}

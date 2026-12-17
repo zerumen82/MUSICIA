@@ -75,3 +75,52 @@ export function executedSummary(job) {
   if (job.result?.material_origin) rows.push(`Material: ${job.result.material_origin}`);
   return rows;
 }
+
+/** Líneas cortas y honestas para explicar por qué pudo sonar así. */
+export function remixWhyLines(job) {
+  if (!job) return [];
+  const params = job.effective_parameters ?? job.result?.effective_parameters ?? {};
+  const meta = (job.result?.metadata ?? [])[0] ?? {};
+  const align = meta.alignment ?? job.result?.alignment ?? {};
+  const task = String(params.task_type || meta.task_type || job.task_type || '').toLowerCase();
+  const baseMode = String(job.result?.base_mode || meta.base_mode || '').toLowerCase();
+  const lines = [];
+
+  if (task === 'cover' || baseMode === 'cover') {
+    lines.push('Base por cover: conserva más la armonía/estructura de la fuente; obedece menos al texto. La intro de la fuente puede heredarse.');
+  } else if (task === 'text2music' || baseMode === 'prompt' || baseMode === 'text2music') {
+    lines.push('Base por texto: obedece más al prompt, pero el modelo puede no respetar la tonalidad pedida.');
+  } else if (task === 'repaint') {
+    lines.push('Tramo por repaint: rehace solo la zona marcada; la estructura global se conserva.');
+  }
+
+  const baseKey = align?.base_key?.key || align?.base_key || job?.base_key?.key || null;
+  const sourceKey = align?.source_key?.key || align?.source_key || job?.source_key?.key || null;
+  if (align.key_match === false) {
+    const b = typeof baseKey === 'string' ? baseKey : null;
+    const s = typeof sourceKey === 'string' ? sourceKey : null;
+    const moved = Number(align.transpose_semitones);
+    const move = Number.isFinite(moved) && moved !== 0 ? ` (ajuste ${moved > 0 ? '+' : ''}${moved} st no aplicado)` : '';
+    lines.push(`Tonalidad no coincidió${b || s ? `: base ${b || '?'} / fuente ${s || '?'}` : ''}${move}. Puede sonar “chocando”.`);
+  } else if ((align.key_match == null) && (baseKey || sourceKey)) {
+    lines.push('Tonalidad no fiable (medición insegura): no se forzó ajuste automático.');
+  }
+
+  const askedBpm = Number(params.bpm || job?.bpm || meta?.bpm_requested);
+  const measured = align?.base_groove?.bpm ?? meta?.tempo_measured?.bpm_normalized ?? meta?.tempo_measured?.bpm_measured ?? meta?.bpm_measured;
+  const m = Number(measured);
+  if (Number.isFinite(askedBpm) && askedBpm > 0 && Number.isFinite(m) && m > 0) {
+    const diff = Math.abs(askedBpm - m);
+    if (diff >= 2) lines.push(`BPM pedido ${Math.round(askedBpm)} · medido ~${Math.round(m)}.`);
+    else lines.push(`BPM pedido ${Math.round(askedBpm)} · medido ~${Math.round(m)} (encaja).`);
+  } else if (Number.isFinite(askedBpm) && askedBpm > 0) {
+    lines.push(`BPM pedido ${Math.round(askedBpm)}.`);
+  }
+
+  const durAsked = Number(params.audio_duration || params.duration_seconds);
+  const durOut = Number(meta?.duration_seconds || job?.duration_seconds);
+  if (Number.isFinite(durAsked) && Number.isFinite(durOut) && Math.abs(durAsked - durOut) > 3) {
+    lines.push(`Duración pedida ${Math.round(durAsked)} s · salida ${Math.round(durOut)} s (el modelo/modo puede limitarla).`);
+  }
+  return lines;
+}

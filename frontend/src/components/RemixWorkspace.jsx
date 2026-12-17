@@ -10,7 +10,7 @@ import { measuredRemixBpm, remixGroupsNeedStyle, remixMinimumDurationLabel, remi
 import { defaultSequenceSteps, sequencePayloadSteps, sequencePreparationError, sequencePreviewState, sequenceStepsPending, sequenceValidation } from '../remix_sequence';
 import { patternPayload, patternSummary } from '../remix_pattern';
 import { MATERIAL_ENTRY_NOTE, materialOriginLabel } from '../remix_material';
-import { executedSummary as executedSummaryRows, tempoReading, variantIdentityRows, variantPromptRows } from '../remix_report';
+import { executedSummary as executedSummaryRows, remixWhyLines, tempoReading, variantIdentityRows, variantPromptRows } from '../remix_report';
 import RemixPanel from './RemixPanel';
 import RemixRegionEditor from './RemixRegionEditor';
 import RemixScopeSelector from './RemixScopeSelector';
@@ -923,6 +923,10 @@ export default function RemixWorkspace({ fileName, onDone, initialAction = '', f
     {outputs.length > 0 && <div ref={resultsRef} className="flex flex-col gap-2">
       <p className="text-[13px]">Resultado, al lado del original.</p>
       {materialOriginLabel(job?.result?.material_origin) && <p className="text-[13px] text-[var(--muted)]" data-material-origin>{materialOriginLabel(job?.result?.material_origin)}</p>}
+      {remixWhyLines(job).length > 0 && <div className="flex flex-col gap-0.5 border-l border-[var(--line)] pl-2" data-remix-why>
+        <p className="mono text-[10px] text-[var(--faint)]">POR QUÉ PUDO SONAR ASÍ</p>
+        {remixWhyLines(job).map((line, idx) => <p key={idx} className="mono text-[11px] text-[var(--muted)]">{line}</p>)}
+      </div>}
       <AudioComparator tracks={comparisonTracks} interval={scope === 'region' ? region : null} nudgeStep={nudgeStep} />
       {variantIdentity.length > 0 && <div className="flex flex-col gap-0.5" data-variant-identity>
         {variantIdentity.map((item) => (

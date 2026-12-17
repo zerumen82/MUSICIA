@@ -3213,10 +3213,13 @@ async def music_audio(name: str) -> FileResponse:
 async def music_library() -> dict[str, Any]:
     """Lista los MP3 reales del directorio de salidas (biblioteca local)."""
     outputs = settings.outputs_dir
+    zips = sorted(outputs.glob("*-daw*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
     items = []
     for path in sorted(outputs.glob("*.mp3"), key=lambda p: p.stat().st_mtime, reverse=True):
         stat = path.stat()
         ficha = _read_ficha(path)
+        stem = path.stem
+        daw_zip = next((z.name for z in zips if z.stem == f"{stem}-daw" or z.stem.startswith(f"{stem}-daw-") or z.name.startswith(f"{stem}-daw")), None)
         items.append(
             {
                 "name": path.name,
@@ -3242,6 +3245,7 @@ async def music_library() -> dict[str, Any]:
                 # Marca de coherencia tonal/rítmica del modo voz (None en
                 # pistas sin ella): la UI la enseña, no la inventa.
                 "coherence": None if ficha is None else ficha.get("coherence"),
+                "daw_zip": daw_zip,
             }
         )
     return {"outputs_dir": str(outputs), "items": items}

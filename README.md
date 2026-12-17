@@ -19,6 +19,7 @@ El plan R9/R10 está en corrección tras la auditoría del 2026-10-13. La implem
 | API y UI de producción | FastAPI, `backend/venv` | 8000 |
 | Motor musical | ACE-Step 1.5, venv propio en `vendor/` | 8001 |
 | Separación | Demucs, `backend/demucs-venv` | invocado por la API |
+| Exportación DAW | Basic Pitch, `backend/basicpitch-venv` (opcional) | invocado por la API |
 
 El perfil aprobado usa **SFT en toda la app**, 50 pasos, guidance 9 y `thinking`/`use_format` apagados; CREAR mantiene su lote global de 2 variantes por defecto, mientras remix y modo voz usan 1 copia por defecto (`remix_batch_size=1`, `vocal_base_batch_size=1`; el lote 2 es opción explícita). Los valores efectivos proceden de configuración y de los controles explícitos. Generación y separación se serializan para la GPU NVIDIA de 8 GB verificada en este equipo. La documentación de módulos y contratos está en [arquitectura](spec/01-ARQUITECTURA.md).
 
@@ -55,9 +56,15 @@ La instalación fijada incluye Triton y FlashAttention para Windows; el entorno 
 
 El arranque usa directamente el modelo y LM configurados. Los ajustes `acestep.offload_to_cpu` y `acestep.lm_offload_to_cpu` están activos para compartir la GPU de 8 GB; el DiT **no** se descarga a CPU (`offload_dit_to_cpu` está en `false` a propósito, porque en CPU la difusión es lentísima). Ninguno de esos ajustes cambia SFT/50 pasos/guidance 9/lote 2. NumPy figura en los requisitos del backend para procesar audio sin duplicar grabaciones enteras. El supervisor preserva el motor presente aunque `/health` tarde; para recuperar uno realmente bloqueado se necesita rearme explícito.
 
+## Novedades recientes
+
+- **1.3.108**: mejoras UI biblioteca/resultado remix (filtro+búsqueda, progreso DAW por pasos, botón DAW compacto, badge ZIP DAW listo, bloque “por qué pudo sonar así”).
+- **1.3.107 (R30)**: exportación DAW desde Biblioteca (ZIP: stems WAV + MIDI aproximado por stem + `metadata.json`). MIDI transcrito desde audio (aproximado), no proyecto `.flp/.als`.
+- **1.3.96–1.3.106**: transparencia de remix (tarea/fuerza/procedencia/prompt efectivo en preview), avisos de traducción de estilo, normalización de octava BPM con referencia solicitada/fuente y ajuste DSP en CREAR cuando procede; correcciones de fidelidad de remix (ver `memory.md`/`spec/02`).
+
 ## Verificación
 
-Hay suites backend `backend/test_*.py` (unittest) y frontend `frontend/src/*.test.js` (Node, `npm test`). Suite vigente el 2026-12-16: **659 backend (656 PASS/3 omitidos)** y **129 frontend**, lint/build verdes (producto en 1.3.98). Las cifras de la auditoría del 2026-10-13 (164 backend y 8 frontend) y de la revisión del 2026-10-14 (203 backend y 42 frontend) son referencias fechadas, no el cierre de R9/R10.
+Hay suites backend `backend/test_*.py` (unittest) y frontend `frontend/src/*.test.js` (Node, `npm test`). Suite vigente el 2026-12-17: **659 backend (656 PASS/3 omitidos)** y **130 frontend**, lint/build verdes (producto en 1.3.108). Las cifras de la auditoría del 2026-10-13 (164 backend y 8 frontend) y de la revisión del 2026-10-14 (203 backend y 42 frontend) son referencias fechadas, no el cierre de R9/R10.
 
 ```powershell
 # Prueba oficial: genera música local y valida el MP3 con ffprobe

@@ -5078,3 +5078,17 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
 - **Global** `C:\Users\INdaHouse\.agents\AGENTS.md`: metodología cambiada a "TDD ligero local" (definir, rojo, verde, refactor, verificar; bitácora corta; sin orquestación externa innecesaria). Se mantienen jerarquía, 5 reglas innegociables, DoD y prohibiciones.
 - **Proyecto** `D:\PROJECTS\MUSICIA\AGENTS.md`: eliminado protocolo SDD/ejército `sd-*`; queda flujo TDD ligero local + reglas del proyecto. `spec/` se conserva como requisitos/arquitectura/pendientes (contenido útil), sin imponer flujo SDD.
 - **Alcance**: solo documentación de reglas; sin cambio de código/config de producto, sin bump de versión/build.
+
+
+## 2026-12-17 — UI 1.3.108: biblioteca/DAW/remix (5 mejoras)
+
+- **Pedido usuario**: "empieza en la 1 y haz todas" (5 mejoras UI propuestas).
+- **Cambios**:
+  1. Biblioteca muestra `DAW LISTO` + enlace de descarga cuando existe ZIP DAW (`backend/main.py` expone `daw_zip` en `/music/library`; frontend lo muestra).
+  2. Progreso DAW por pasos (1/3 separar, 2/3 transcribir MIDI, 3/3 ZIP) y botón DAW deshabilitado solo en la pista en curso.
+  3. Botón compacto `DAW` con `aria-label`/title (antes "EXPORTAR DAW").
+  4. Biblioteca: búsqueda por nombre/prompt y filtro Todo/Finales/Piezas (`filterLibraryItems` en `library_status.js`, con test).
+  5. Remix: bloque "POR QUÉ PUDO SONAR ASÍ" (`remixWhyLines` en `remix_report.js`, con test) mostrando cover/texto, choque tonalidad y BPM pedido/medido.
+- **Evidencia**: `npm test` frontend 133 PASS (incluye nuevos tests `filterLibraryItems` y `remixWhyLines`); `npm run lint` EXIT:0; `npm run build` OK; `py_compile backend/main.py` OK. README actualizado.
+- **Versión/entrega**: 1.3.108, dist reconstruido, `Musicia.exe` recompilado (SHA-256 `BE0224461E1253F05B01045AB56DB7F26A46AFC75CB728706B39A8CDFDF1E156`).
+- **Tester PASS / Reviewer APPROVE (ligero)**: evidencia real de tests/lint/build/py_compile; cambios acotados UI+campo `daw_zip` sin tocar lógica de generación. Pendiente confirmación visual del usuario en Electron.

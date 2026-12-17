@@ -48,3 +48,21 @@ export function coherenceNote(item) {
   if (c.tempo_match === false) notes.push('TEMPO DE LA BASE ≠ FUENTE');
   return notes.join(' · ');
 }
+
+export function isPart(item) {
+  return item?.task_type === 'vocals' || item?.task_type === 'instrumental'
+    || /-(base|voces)(-v\d+)?\.mp3$/i.test(item?.name ?? '');
+}
+
+export function filterLibraryItems(items, { q = '', kind = 'all' } = {}) {
+  const needle = String(q || '').trim().toLowerCase();
+  return (items ?? []).filter((item) => {
+    const part = isPart(item);
+    if (kind === 'final' && part) return false;
+    if (kind === 'part' && !part) return false;
+    if (!needle) return true;
+    const hay = `${item?.name ?? ''} ${item?.prompt ?? ''} ${item?.task_type ?? ''}`.toLowerCase();
+    return hay.includes(needle);
+  });
+}
+

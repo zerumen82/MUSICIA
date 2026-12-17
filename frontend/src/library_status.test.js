@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { coherenceNote, latestPerVersion, versionKey } from './library_status.js';
+import { coherenceNote, filterLibraryItems, latestPerVersion, versionKey } from './library_status.js';
 
 test('las versiones de la misma canción comparten clave', () => {
   assert.equal(versionKey('sinbpoom-con-voz.mp3'), 'sinbpoom-con-voz');
@@ -55,4 +55,17 @@ test('tempo distinto se añade a la marca', () => {
 test('coincidencia total o desconocida no produce aviso', () => {
   assert.equal(coherenceNote({ coherence: { key_match: true, tempo_match: true } }), '');
   assert.equal(coherenceNote({ coherence: { key_match: null, tempo_match: null } }), '');
+});
+
+
+test('filterLibraryItems filtra por texto y tipo', () => {
+  const items = [
+    { name: 'rock-final.mp3', prompt: 'guitarra', task_type: 'remix' },
+    { name: 'rock-base.mp3', prompt: 'guitarra', task_type: 'instrumental' },
+    { name: 'voz.mp3', prompt: 'balada', task_type: 'vocals' },
+  ];
+  assert.deepEqual(filterLibraryItems(items, { q: 'rock', kind: 'all' }).map((i) => i.name), ['rock-final.mp3', 'rock-base.mp3']);
+  assert.deepEqual(filterLibraryItems(items, { q: '', kind: 'final' }).map((i) => i.name), ['rock-final.mp3']);
+  assert.deepEqual(filterLibraryItems(items, { q: '', kind: 'part' }).map((i) => i.name), ['rock-base.mp3', 'voz.mp3']);
+  assert.deepEqual(filterLibraryItems(items, { q: 'balada', kind: 'all' }).map((i) => i.name), ['voz.mp3']);
 });
