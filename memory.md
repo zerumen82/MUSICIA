@@ -5070,3 +5070,11 @@ Fuentes consultadas: tutorial oficial ACE-Step 1.5 (`ace-step/ACE-Step-1.5` docs
   - Versión/build: `frontend/package.json` 1.3.107; `npm run build` OK; `scripts/build_launcher.ps1` → `Musicia.exe` 1.3.107 SHA-256 `F81A9960E030BF379A53F98768F3D488CD6827B7A754993FCD2A6242892F181C`.
 - **Tester (evidencia real ejecutada): PASS** — py_compile OK; export DAW real produjo ZIP válido con 4 stems+3 MIDIs+metadata; separator tests 8 OK; suite backend 659 OK/3 skipped; frontend lint/test/build verdes. Límite no certificado: escucha musical del MIDI en DAW por usuario (MIDI es aproximado por diseño) y UI Electron manual del botón (flujo backend/frontend cubierto por código+build+tests; no se grabó click-through Electron).
 - **Reviewer (revisión de archivos tocados): APPROVE con observaciones** — alcance coherente con plan aprobado; sin hardcode de ruta de usuario en servicio (usa config); venv propio; no rompe contrato existente (endpoint/audio suffix .zip limitado a outputs); cleanup temp en finally; job integrado en busy/historial. Observaciones: (1) MIDI aproximado/no garantizado (ya declarado en UI/metadata/spec); (2) batería no transcrita a MIDI por calidad (por diseño MVP); (3) doble sufijo nombre evitado; (4) no hay test unitario nuevo del endpoint DAW (evidencia real de servicio compensa en este MVP; queda como mejora menor). No hay stubs/fakes.
+
+
+## 2026-12-17 — Metodología cambiada a TDD ligero local (global + proyecto)
+
+- **Decisión (usuario confirmó "CONFIRMO cambiar global")**: se elimina el flujo SDD del proyecto y se sustituye por TDD ligero local para ahorrar tokens.
+- **Global** `C:\Users\INdaHouse\.agents\AGENTS.md`: metodología cambiada a "TDD ligero local" (definir, rojo, verde, refactor, verificar; bitácora corta; sin orquestación externa innecesaria). Se mantienen jerarquía, 5 reglas innegociables, DoD y prohibiciones.
+- **Proyecto** `D:\PROJECTS\MUSICIA\AGENTS.md`: eliminado protocolo SDD/ejército `sd-*`; queda flujo TDD ligero local + reglas del proyecto. `spec/` se conserva como requisitos/arquitectura/pendientes (contenido útil), sin imponer flujo SDD.
+- **Alcance**: solo documentación de reglas; sin cambio de código/config de producto, sin bump de versión/build.
