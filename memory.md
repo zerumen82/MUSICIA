@@ -14,6 +14,14 @@ prueba ejecutada y resultado, con fecha.
 - **Lecciones**: qué aprendimos para no repetir
 ```
 
+## 2026-12-18 — Consola unificada de logs (antes: tres paneles)
+
+- **Qué**: se reescribió `frontend/src/components/ProcessLogs.jsx` para unir los tres streams (`engine_stdout` → MOTOR, `engine_stderr` → ERR-MOTOR, `api_stderr` → ERR-API) en una sola vista cronológica con prefijos y colores por origen. Añadidos: filtro de búsqueda en vivo (Ctrl+F), auto-scroll con detección de scroll manual (se pausa al subir), opción de números de línea, copia de todo filtrado y descarga a `.txt`. El backend no cambia: `collect_process_logs` sigue devolviendo los tres streams.
+- **Por qué**: el usuario pidió una sola consola con todo lo que llega en vez de tres paneles separados.
+- **Resultado**: frontend lint exit 0, `npm test` **133/133**, build exit 0 (`index-F-r7Fn7i.js`, 222,20 kB). Backend sin cambios: `test_process_logs.py` 6/6 OK. Versión **1.3.109**, `frontend/dist` reconstruido y `Musicia.exe` recompilado (SHA-256 36C4F3469038FC4850D61574CBA34B1B24515B8CB139A0B0B17F13A82577C931).
+- **Tester (PASS)**: evidencia ejecutada: `npm run lint` exit 0; `npm test` → 133 pass / 0 fail; `npm run build` exit 0; `python -m pytest test_process_logs.py` → 6 passed. Límite: cambio visual sin prueba de render; validación final del usuario.
+- **Lecciones**: el auto-scroll por hash de longitud de streams evita el "scroll al fondo" al cambiar de canal sin que el usuario quiera; el prefijo por origen sustituye a los paneles separados sin perder trazabilidad de cada error.
+
 ---
 
 ## 2026-12-06 — Informe de remix con tests, etiquetas y primer e2e real en GPU
